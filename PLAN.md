@@ -1,0 +1,191 @@
+# Plan: braid.services/moq
+
+Media over QUIC for braid.services/proc, on
+[github.com/floatdrop/moq-go](https://github.com/floatdrop/moq-go). Every
+node that serves or originates tracks runs a moq-go relay as a process, and
+the relays of a cluster route across each other: a track published at one
+node reaches a subscriber connected to another. One node alone is a plain
+relay, so an application bundled as a monolith splits across nodes without
+a change to what publishes or subscribes. A track is named by its namespace
+and name, never by a node.
+
+moq-go's relay routes across instances through a `DiscoveryStore` and a
+`Dialer`, and ships only `MemoryStore`, which knows one instance. Its
+STATUS.md leaves the distributed store out of tree. This module is that
+store, over what a braid cluster already has: membership, links that notice
+a dead node, and messages.
+
+The module pumps media. A payload is bytes, opaque here as in moq-go.
+Protobuf messages between services travel through proc.
+
+It ships in two parts:
+- **Part 1, v0.1.0**: the relay on a node, and the mesh.
+- **Part 2, v0.2.0**: tracks from processes.
+
+This file lives at the repository's root until v0.2.0 is tagged, then is
+deleted; git keeps it.
+
+## Status
+
+Drafted 2026-12-10. D2 to D5 are the user's rulings of that day. The other
+decisions are the draft's, and stand until questioned. Nothing is built:
+Phase 0 has not begun, and the GitHub repository does not exist yet.
+
+## The API
+
+Part 1:
+
+```go
+r, err := moq.Start(node, moq.Config{
+	Listener:   quicconn.NewListener(ql), // clients and peer relays; the caller owns TLS and ALPN
+	Endpoint:   "edge-1.internal:4433",   // what peers hand their Dial to reach Listener
+	Dial:       dial,                     // func(ctx, peer proc.NodeID, endpoint string) (session.Conn, error)
+	Membership: members,                  // the nodes to mesh with, as in groups
+	Relay:      relay.Config{Authorizer: auth, MaxFanoutLag: time.Second},
+})
+
+own, err := r.Connect(ctx) // the relay's in-process *session.Session, as relay.Relay.Connect
+```
+
+`Config` also takes `Peers`, `Select` and `Retry`, with groups' meaning.
+`Start` takes `proc.SpawnOption`s and returns once the relay accepts.
+
+Part 2, a sketch that Phase 5 settles:
+
+```go
+t := moq.Track{Namespace: moq.Namespace("room", "42"), Name: "audio"}
+
+pub, err := r.Publish(ctx, p, t)   // owned by p: the track ends when p does
+sub, err := r.Subscribe(ctx, p, t) // p receives a *moqv1.Object from sub.From; the Down with sub.Ref is the track's end
+w, err := r.Watch(ctx, p, moq.Namespace("room")) // p receives a *moqv1.Announced for each namespace under the prefix
+```
+
+## Decisions
+
+| # | Decision | Consequence |
+|---|---|---|
+| D1 | Module `braid.services/moq`, package `moq` at its root. The repository is github.com/braid-services/moq, MIT, and braid.services serves the import path. moq-go is taken under its MIT licence | The site's `src/modules.ts` lists the module, as a prerelease until v0.1.0 |
+| D2 | Two releases. v0.1.0 is Part 1: `Start`, the store, the mesh, `Connect`. v0.2.0 is Part 2: `Publish`, `Subscribe` and `Watch` for processes | Part 2's API is designed in Phase 5, on a mesh that is released and checked |
+| D3 | moq-go's types are the public API where moq-go is the subject: `relay.Listener`, `relay.Config`, `relay.Authorizer`, `relay.Metrics`, `session.Conn`, `session.Session`, `session.Option`. What a process handles is moq's own: `Track`, `Namespace`, the messages of `braid.moq.v1` | No wrapper of `relay.Config`'s fields. A moq-go release that changes them changes moq's API, and `CHANGES.md` says so |
+| D4 | Relays dial each other over QUIC, through `Config.Dial`. proc's links carry advertisements and endpoints, never an object | A node whose tracks other nodes serve needs a `Listener` and an `Endpoint` its peers reach. A node with neither serves its own program and dials out |
+| D5 | No typed tracks: a payload is bytes. No `Track[E]`, and no bridge from a pubsub topic to a track | Events between services stay in proc and pubsub. moq's own messages are the mesh's and, in Part 2, the object a mailbox takes |
+| D6 | moq sets `relay.Config`'s `Discovery`, `RelayAddr` and `Dialer`, and `Start` refuses a `Config.Relay` that sets one. `RelayAddr` is the node's name. A relay's `Endpoint` travels in its Hello, so any `Membership` serves. The `Dialer` finds the peer's endpoint in the node's copy and calls `Config.Dial` with it and the peer's `NodeID` | `Dial` owns TLS, as `relay.Config.Dialer` does: the `NodeID` gives it the server name. A peer whose endpoint is empty is never dialed |
+| D7 | The relay is a process: named `moq`, labelled `moq`, with an inspect map of its sessions, subscriptions, tracks, namespaces and peers, each peer with its state. Asked to exit, or when its node stops, it runs `relay.Relay.Stop`: it withdraws its advertisements, sends GOAWAY, and waits `GoawayTimeout`. `Node.Stop` waits for processes before it closes links, so peers hear the withdrawal | One relay on a node (Q6). Its exit reason is the relay's error, or the reason it was asked to exit with |
+| D8 | The store replicates as a groups scope does, with a protocol of its own, `braid.moq.v1`: Hello, Sync, Update, a relay process for each peer, `absent` and `unreachable` peers asked again after `Retry`. It is not built on groups: an advertisement carries data (a track's properties, the time it was published), and the relay watches every namespace, where groups watches one group | groups' DESIGN and INVARIANTS are Phase 1's checklist for the protocol. What both need of proc is changed in proc |
+| D9 | The store answers from the node's copy. `Publish*`, `Unpublish*` and `Withdraw` change the copy under a lock and tell the process, which sends: moq-go's registries call them holding their own locks, so none waits on a peer. `Find*` read the copy. A watch gets the copy, then each change. A watcher that falls behind has its channel closed, as the contract asks | The copy is eventually consistent, as groups' is. A node's own advertisements are in it when `Publish*` returns |
+| D10 | A node advertises for itself only. The store takes the `RelayAddr` of what a peer sends from the link's node name, and drops a peer's advertisements when its relay ends, its node cannot be reached, Membership reports it gone, or a newer incarnation says Hello | No TTL and no lease: liveness is proc's. A node that proc cannot reach is not resolved by new subscribers, even if its QUIC endpoint still answers; sessions already open go on |
+| D11 | Dependencies: the standard library, braid.services/proc, protobuf, and moq-go's `relay`, `relay/discovery`, `moqt/session`, `moqt/track`, `moqt/wire` and `moqt/message`. Outside its tests moq imports none of `quicconn`, `wtconn` and `relaynet` | moq compiles without quic-go or webtransport-go. Only an application that imports `wtconn` or `relaynet` copies moq-go's `replace` of webtransport-go into its own go.mod (Phase 0 checks this). What moq needs of moq-go is changed there, not worked around here |
+| D12 | Verified on its own, as groups is: <br>• a test per behaviour, on a `proctest` cluster whose relays listen and dial over in-memory connections <br>• a suite of the `DiscoveryStore` contract, run against `MemoryStore` and against moq's store (Q4) <br>• a fuzz target over three nodes: sessions that publish and subscribe, partitions, kills, restarts at new endpoints, slow relays. Once quiet it checks that each node's copy is what the live relays advertise, that no watch missed or repeated an event, and that nothing a gone node advertised remains <br>• `docs/INVARIANTS.md`, with the proc invariants it builds on <br>• coverage at 100%, bugs put back (`scripts/bugs.sh`), mutation testing weekly | No model unless Q5 says otherwise |
+| D13 | The first tag is v0.1.0, requiring proc's latest release and a tagged moq-go (Q1). A release names the MoQT draft its moq-go implements | Before 1.0, a minor release may move to a newer draft, which changes the wire clients speak. Never tag a version not meant to exist |
+
+## Open questions
+
+A question goes here with its default until decided and the phase that
+settles it, and moves to the decisions once settled.
+
+| # | Question | Default | Settled in |
+|---|---|---|---|
+| Q1 | moq-go has no tagged version, only the `draft-22` branch. Does moq v0.1.0 wait for a moq-go tag? | Yes: moq-go tags a version before Phase 4. Until then go.mod requires a pseudo-version of `draft-22` | Phase 4 |
+| Q2 | How does a relay know that an inbound session is a peer relay's? moq-go serves it as `LegLocal`, like a client's, and its `Authorizer` judges it | moq adds nothing: `Dial`'s TLS, or a token from `relay.Config.UpstreamSessionOptions`, proves the peer to the application's `Authorizer`, as proc's `Admit` judges a link. The README shows the pattern | Phase 1 |
+| Q3 | Can three or more relays in a full mesh loop a track? moq-go skips only its own `RelayAddr`, and STATUS.md lists multi-hop loop detection as out of scope. It depends on what a relay advertises for a track it only carries | Phase 1 reads the relay's cross-instance path and tests three relays. A loop found is fixed in moq-go | Phase 1 |
+| Q4 | Where does the `DiscoveryStore` contract suite live? moq-go has `MemoryStore`'s tests, and no suite a second store can run | In moq-go, as a `discoverytest` package, run here against both stores | Phase 2 |
+| Q5 | Does the Hello, Sync and Update protocol get a Quint model checked with TLC, as leader's election does? | No model in v0.1.0: the fuzz target and the bugs put back come first, and a model follows if a bug escapes them (groups' rule) | Phase 2 |
+| Q6 | May a node run several relays, as it runs several groups scopes: one for clients and one for the mesh, say? | No: one, named `moq`. Two listeners are one `relay.Listener` that accepts from both, as `relaynet.Listen` does for QUIC and WebTransport | Phase 1 |
+| Q7 | When a peer's advertisements are dropped, does moq-go's upstream pool end the session it keeps to that peer? STATUS.md lists a redial policy beyond dial-on-demand as out of scope | Phase 1 reads it. The session ends with its connection, and what the mesh needs beyond that is changed in moq-go | Phase 1 |
+| Q8 | Part 2: does an object reach a mailbox as a `*moqv1.Object`, a copy for each, and what does a full mailbox do to the subscription? | Yes, and a refused object is missed with no `Down`, as a pubsub event is. `Connect` stays for a program that must not pay for the copy. Measured before it is settled | Phase 5 |
+| Q9 | Part 2: what does `Publish` add to `session.Session.Publish`: only ownership by a process, or groups and subgroups of its own? | Only ownership: the publication ends with its process, and objects are written with moq-go's `Publication` | Phase 5 |
+
+Not in v0.1.0 or v0.2.0: an `Authorizer` that calls a process, OpenTelemetry
+metrics from `relay.Metrics` (an application passes its own in
+`Config.Relay`), and a `Listener` built by moq.
+
+## Phase 0: bootstrap
+
+1. The public GitHub repository `braid-services/moq`.
+2. `go.mod`: `module braid.services/moq`, `go 1.27.1`, requiring proc and a
+   pseudo-version of moq-go's `draft-22` (Q1); `doc.go`, the package clause
+   and its doc.
+3. `LICENSE` (MIT), groups' `.golangci.yml`, a README that points here.
+4. `CLAUDE.md`: groups' working rules, with D8 to D12.
+5. CI: gofmt, vet, lint and tests.
+6. braid.services serves `braid.services/moq` (D1).
+7. D11 checked: a module outside the repository that imports moq and
+   `quicconn` builds with no `replace`.
+
+Done when CI runs on the empty module, and
+`GOPROXY=direct go list -m braid.services/moq@main` resolves from a module
+outside the repository.
+
+## Phase 1: the store and the mesh
+
+- `braid.moq.v1`: Hello with the endpoint, Sync, Update.
+- The store (D9): the copy, the `DiscoveryStore` methods over it, watches.
+- The process and its relays to peers (D8, D10): `Peers`, `Membership`,
+  `Select`, `Retry`, and the peer states.
+- `Start`, `Config`, the `Dialer` (D6), `Connect`, the inspect map and the
+  stop (D7).
+- moq-go's cross-instance path read against the mesh. Each finding is fixed
+  there, with a test.
+- Q2, Q3, Q6 and Q7 settled.
+
+Done when coverage is 100% in CI, and a three-node `proctest` cluster, each
+node with a relay:
+- carries a track published at one node to a subscriber at another;
+- wakes a subscriber that came first, held by `RENDEZVOUS_TIMEOUT`, when
+  the track's namespace is published at another node;
+- tells a `SUBSCRIBE_NAMESPACE` holder of a namespace another node
+  publishes, and of its end;
+- drops a killed node's advertisements on the others;
+- dials a node that came back, as a newer incarnation, at its new endpoint;
+- has a stopping node withdraw before its clients get GOAWAY;
+- and one node alone behaves as a relay with no `Discovery`.
+
+## Phase 2: verification
+
+D12's fuzz target in CI's corpus, and nightly. `scripts/bugs.sh` puts each
+bug back in turn, and a test or the fuzzer must find it. The list starts
+with:
+- `keptAfterGone`: a node Membership reports gone keeps its advertisements;
+- `olderHello`: a Hello of an older incarnation replaces a newer one's;
+- `foreignAddr`: a peer's advertisement keeps the `RelayAddr` it claims;
+- `watchGap`: an event between a watch's snapshot and its follow is lost;
+- `slowWatcherDrops`: a watcher that falls behind loses an event and stays
+  open;
+- `publishAfterWithdraw`: an advertisement made after `Withdraw` is sent;
+- `staleEndpoint`: a peer that restarted is dialed at its old endpoint;
+- `syncOnce`: a peer whose relay process restarted is not synced again.
+
+`docs/INVARIANTS.md` and `scripts/invariants.sh`; mutation testing weekly.
+Q4 and Q5 settled.
+
+Done when the fuzzer runs a night clean, every bug is caught, and the
+mutation pass leaves no survivor unexplained.
+
+## Phase 3: documentation
+
+- The README: the relay on a node, the mesh, peers and trust (Q2), what
+  happens when a node goes, limits, what is promised, how it is checked.
+- The package doc, with an example of two nodes: a publisher at one, a
+  subscriber at the other.
+- `docs/DESIGN.md`: why QUIC between relays (D4), the store (D8 to D10),
+  and what is left to moq-go.
+- The site's page for the module.
+
+Done when each claim of the README, the package doc and `docs/DESIGN.md`
+has been checked against the code.
+
+## Phase 4: release v0.1.0
+
+`RELEASING.md`, as groups', with the nightly fuzz and the bugs put back
+among the slow checks, and the moq-go version and draft it names (D13).
+`CHANGES.md` for v0.1.0. v0.1.0 is tagged when Q1 to Q7 are settled and
+every check passes on the commit tagged.
+
+## Phase 5: tracks from processes, v0.2.0
+
+Designed when v0.1.0 is out, from the sketch above: `Track` and
+`Namespace`, `Publish` owned by a process, `Subscribe` into a mailbox with
+the `Down` as the track's end, `Watch` of a namespace prefix. Q8 and Q9 are
+settled first, Q8 by measuring an audio track through a mailbox against
+`Connect`. Then the same four steps: the code, its verification, its
+documentation, and the release, after which this file goes.
