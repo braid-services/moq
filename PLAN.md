@@ -34,10 +34,10 @@ are the draft's, and stand until questioned.
 Phase 0 is done: github.com/braid-services/moq runs CI, and
 braid.services lists the module. D11 is checked: a module outside this
 one that imports moq-go's `relay`, `quicconn` and `wtconn`, at the
-pseudo-version of `draft-22`'s 4547d8c, builds with no `replace`. moq
-requires `draft-22`'s f9c36ea, which changed only the relay: `Stop` no
-longer races a `Start`, an accept or a `Connect` it overtakes. proc is at
-v0.4.0, which moq requires.
+pseudo-version of `draft-22`'s 4547d8c, builds with no `replace`, and
+still does at 0558243, though moq-go now replaces webtransport-go with a
+fork. moq requires `draft-22`'s 0558243. proc is at v0.4.0, which moq
+requires.
 
 Phase 1's code is written, with coverage at 100% in CI: the store, the
 mesh (groups' scope, ported), `Start`, `Connect` and the inspect map. A
@@ -55,11 +55,9 @@ Two more were found and fixed: connections to a crashed incarnation's
 relay kept its subscriptions, and a dial a newer incarnation overtook was
 kept. The fuzzer also found what moq-go does not do (Q11, and
 `relay.Stop` waiting for a `SETUP` that never comes), which `CHANGES.md`
-lists as known issues. moq-go's `discoverytest` (Q4, D19) and a `memconn` leak the
-fuzzer found are committed in moq-go, on the local branch `braid-moq` off
-`draft-22`, not yet pushed: until they are, moq builds against the
-checkout with a `go.work`. What is left of Phase 2 is a night of the
-fuzzer clean in CI, once pushed.
+lists as known issues. moq-go's `discoverytest` (Q4, D19) and the fix of a `memconn`
+leak the fuzzer found are on `draft-22`, at 0558243. What is left of
+Phase 2 is a night of the fuzzer clean in CI.
 
 Phase 3 is done: the README, the package doc and its example, and
 `docs/DESIGN.md`; the site's page is on its branch `moq-module`.
