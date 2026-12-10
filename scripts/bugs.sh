@@ -410,9 +410,9 @@ bug uncounted - $moq 's/\trc\.Metrics = m\.counts\.wrap\(rc\.Metrics\)\n//'
 # I12
 # The sessions a relay dials to another node's are not marked: two relays
 # that both advertise a namespace ask each other for its tracks without end.
-bug peersUnmarked - $moq 's/return append\(all, session\.WithSetupToken\(peerToken\)\)/return all/'
+bug peersUnmarked Refused $moq 's/return append\(all, session\.WithSetupToken\(peerToken\)\)/return all/'
 # A session marked as a peer relay's is not taken for one.
-bug peersUnrecognized - $moq 's/return slices\.ContainsFunc\(sess\.SetupTokens\(\)/return false \&\& slices.ContainsFunc(sess.SetupTokens()/'
+bug peersUnrecognized Refused $moq 's/return slices\.ContainsFunc\(sess\.SetupTokens\(\)/return false \&\& slices.ContainsFunc(sess.SetupTokens()/'
 # The UpstreamSessionOptions of Config.Relay go unsent.
 bug appOptionsDropped - $moq 's/\t\tif opts != nil \{\n\t\t\tall = opts\(relayAddr\)\n\t\t\}\n//'
 # The PeerRelay of Config.Relay goes unasked.

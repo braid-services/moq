@@ -274,5 +274,5 @@ goes on beside.
   for a peer relay's (`peerRelay`), whose requests moq-go serves from the
   relay's own publishers
 - **Builds on:** moq-go's `relay.Config.PeerRelay`
-- **Guards:** TestNamespaceAtTwoNodesNoTrack, TestRelayHooksKept
-- **Broken on purpose:** `peersUnmarked` (the sessions a relay dials to another node's are not marked: two relays that both advertise a namespace ask each other for its tracks without end): TestNamespaceAtTwoNodesNoTrack, TestRelayHooksKept. `peersUnrecognized` (a session marked as a peer relay's is not taken for one): TestNamespaceAtTwoNodesNoTrack. `appOptionsDropped` (the UpstreamSessionOptions of Config.Relay go unsent): TestRelayHooksKept. `appPeerIgnored` (the PeerRelay of Config.Relay goes unasked): TestRelayHooksKept.
+- **Guards:** FuzzRelays, TestNamespaceAtTwoNodesNoTrack, TestRelayHooksKept
+- **Broken on purpose:** `peersUnmarked` (the sessions a relay dials to another node's are not marked: two relays that both advertise a namespace ask each other for its tracks without end): TestNamespaceAtTwoNodesNoTrack, TestRelayHooksKept; FuzzRelays (Refused, 10 s). `peersUnrecognized` (a session marked as a peer relay's is not taken for one): TestNamespaceAtTwoNodesNoTrack; FuzzRelays (Refused, 7 s). `appOptionsDropped` (the UpstreamSessionOptions of Config.Relay go unsent): TestRelayHooksKept. `appPeerIgnored` (the PeerRelay of Config.Relay goes unasked): TestRelayHooksKept.

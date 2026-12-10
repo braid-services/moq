@@ -155,8 +155,9 @@ Each promise has a test, on a `proctest` cluster whose relays dial each
 other over in-memory connections, in a `synctest` bubble. moq-go's
 `DiscoveryStore` contract suite runs against moq's store. A fuzz target
 partitions, kills and restarts nodes and relays under sessions that
-publish and subscribe, and checks every node's copy, every watch, and
-that objects reach subscribers at other nodes. `scripts/bugs.sh` puts
+publish and subscribe, and checks every node's copy, every watch, that
+objects reach subscribers at other nodes, and that relays never ask each
+other without end. `scripts/bugs.sh` puts
 known bugs back, one at a time, and each must fail a test.
 
 [docs/DESIGN.md](docs/DESIGN.md) says why it works as it does, and

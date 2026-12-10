@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/floatdrop/moq-go/pkg/moqt"
 	"github.com/floatdrop/moq-go/pkg/moqt/message"
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
 	"github.com/floatdrop/moq-go/pkg/moqt/track"
@@ -40,8 +41,9 @@ import (
 // node as it is, lets it go quiet, and checks each node's copy and a new
 // watch's start, each watch's view, each relay's peers, and that what a
 // track's publisher writes reaches a subscriber at each other node; a
-// watch's events too, as they come.
-// Guards I01, I02, I03, I05, I07, I08.
+// watch's events too, as they come, and that no SUBSCRIBE is refused for
+// fuzzMaxSubscriptions.
+// Guards I01, I02, I03, I05, I07, I08, I12.
 func FuzzRelays(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},                                // nothing
@@ -209,7 +211,7 @@ func (w *relaysWorld) startRelay(node string) {
 	cfg := moq.Config{
 		Listener: w.nw.listen(endpoint), Endpoint: endpoint, Dial: w.nw.dial,
 		Membership: &members{up: slices.Clone(w.lists[node])}, Select: takesSelected,
-		Relay: relay.Config{Logger: quiet},
+		Relay: relay.Config{Logger: quiet, MaxSubscriptionsPerSession: fuzzMaxSubscriptions},
 	}
 	if w.pinned[node] {
 		cfg.Peers = slices.DeleteFunc(slices.Clone(fuzzNodes), func(n string) bool { return n == node })
@@ -449,9 +451,16 @@ func (w *relaysWorld) publish(s *fuzzSession, i int) {
 	s.tracks[i] = &fuzzTrack{pub: pub}
 }
 
+// fuzzMaxSubscriptions bounds the subscriptions a session holds at a fuzz
+// relay, far above what the operations of an input open: relays that asked
+// each other without end (I12) are refused at it, and fail, rather than
+// run away.
+const fuzzMaxSubscriptions = 256
+
 // subscribe has s subscribe to the track i of fuzzTracks, wherever it is
 // published, for a minute at most, its objects unread: its relay may dial
-// another node's, whose session it keeps for what subscribes later.
+// another node's, whose session it keeps for what subscribes later. A
+// SUBSCRIBE refused for fuzzMaxSubscriptions breaks a promise.
 func (w *relaysWorld) subscribe(s *fuzzSession, i int) {
 	tr := fuzzTracks[i]
 	mark(w.asked, i, s.node)
@@ -459,6 +468,9 @@ func (w *relaysWorld) subscribe(s *fuzzSession, i int) {
 		ctx, cancel := context.WithTimeout(w.t.Context(), time.Minute)
 		defer cancel()
 		sub, err := s.sess.Subscribe(ctx, &message.Subscribe{Namespace: ns(tr.fields...), Name: []byte(tr.name)})
+		if rej, ok := errors.AsType[*session.RequestRejectedError](err); ok && rej.Code == moqt.RequestExcessiveLoad {
+			w.broke("Refused: session %d's SUBSCRIBE of %s: %v", s.id, tr.name, err)
+		}
 		if err == nil {
 			<-ctx.Done()
 			_ = sub.Close()
