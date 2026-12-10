@@ -1,0 +1,197 @@
+package moq
+
+import (
+	"context"
+	"errors"
+	"net"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/floatdrop/moq-go/pkg/moqt/track"
+	"github.com/floatdrop/moq-go/pkg/moqt/wire"
+	"github.com/floatdrop/moq-go/pkg/relay/discovery"
+
+	moqv1 "braid.services/moq/proto/braid/moq/v1"
+)
+
+func trackOf(addr string, name string, fields ...string) discovery.TrackInfo {
+	ns := wire.Namespace(fields...)
+	return discovery.TrackInfo{
+		Key: track.NewKey(ns, []byte(name)), FullName: track.FullTrackName{Namespace: ns, Name: []byte(name)}, RelayAddr: addr,
+	}
+}
+
+// The store takes its own relay's advertisements only, and none once
+// withdrawn; what its copy refuses, it refuses.
+func TestStoreRefuses(t *testing.T) {
+	ctx := t.Context()
+	s := newStore("a")
+	cam := trackOf("a", "cam1", "video")
+	room := discovery.NamespaceInfo{Prefix: wire.Namespace("room"), RelayAddr: "a"}
+	for what, err := range map[string]error{
+		"PublishTrack":       s.PublishTrack(ctx, trackOf("b", "cam1", "video")),
+		"UnpublishTrack":     s.UnpublishTrack(ctx, cam.Key, "b"),
+		"PublishNamespace":   s.PublishNamespace(ctx, discovery.NamespaceInfo{Prefix: wire.Namespace("room"), RelayAddr: "b"}),
+		"UnpublishNamespace": s.UnpublishNamespace(ctx, wire.Namespace("room"), "b"),
+		"Withdraw":           s.Withdraw(ctx, "b"),
+	} {
+		if !errors.Is(err, errForeign) {
+			t.Errorf("%s of another relay: %v", what, err)
+		}
+	}
+	if err := s.UnpublishTrack(ctx, cam.Key, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnpublishNamespace(ctx, room.Prefix, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if tracks, spaces := s.take(); len(tracks)+len(spaces) != 0 {
+		t.Fatalf("the end of what was never advertised is a change: %v %v", tracks, spaces)
+	}
+
+	if err := s.PublishTrack(ctx, cam); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Withdraw(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Withdraw(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishTrack(ctx, cam); !errors.Is(err, discovery.ErrWithdrawn) {
+		t.Fatalf("PublishTrack once withdrawn: %v", err)
+	}
+	if err := s.PublishNamespace(ctx, room); !errors.Is(err, discovery.ErrWithdrawn) {
+		t.Fatalf("PublishNamespace once withdrawn: %v", err)
+	}
+	if tracks, _ := s.take(); !tracks[cam.Key].gone {
+		t.Fatalf("Withdraw's change: %v", tracks)
+	}
+
+	closed := newStore("a")
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range map[string]error{
+		"PublishTrack":       closed.PublishTrack(ctx, cam),
+		"UnpublishTrack":     closed.UnpublishTrack(ctx, cam.Key, "a"),
+		"PublishNamespace":   closed.PublishNamespace(ctx, room),
+		"UnpublishNamespace": closed.UnpublishNamespace(ctx, room.Prefix, "a"),
+		"Withdraw":           closed.Withdraw(ctx, "a"),
+	} {
+		if !errors.Is(err, discovery.ErrClosed) {
+			t.Errorf("%s once closed: %v", what, err)
+		}
+	}
+}
+
+// The store's reads are its copy's, and a watch sees its own relay's
+// advertisements first.
+func TestStoreReads(t *testing.T) {
+	ctx := t.Context()
+	s := newStore("a")
+	cam := trackOf("a", "cam1", "video")
+	if err := s.PublishTrack(ctx, cam); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishNamespace(ctx, discovery.NamespaceInfo{Prefix: wire.Namespace("video"), RelayAddr: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := s.FindTrack(ctx, cam.Key); len(found) != 1 {
+		t.Fatalf("FindTrack: %v", found)
+	}
+	if found, _ := s.FindNamespace(ctx, wire.Namespace("video", "hd")); len(found) != 1 {
+		t.Fatalf("FindNamespace: %v", found)
+	}
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	tracks, _ := s.WatchTracks(wctx)
+	if ev := <-tracks; ev.Op != discovery.OpPublish || ev.Info.Key != cam.Key {
+		t.Fatalf("WatchTracks: %v", ev)
+	}
+	spaces, _ := s.WatchNamespaces(wctx)
+	if ev := <-spaces; ev.Op != discovery.OpPublish {
+		t.Fatalf("WatchNamespaces: %v", ev)
+	}
+	if n, m := s.counts(); n != 1 || m != 1 {
+		t.Fatalf("counts: %d tracks, %d namespaces", n, m)
+	}
+}
+
+// A process that listens late hears of the changes already waiting.
+func TestListenLate(t *testing.T) {
+	s := newStore("a")
+	if err := s.PublishTrack(t.Context(), trackOf("a", "cam1", "video")); err != nil {
+		t.Fatal(err)
+	}
+	told := 0
+	s.listen(func() { told++ })
+	if err := s.PublishTrack(t.Context(), trackOf("a", "cam2", "video")); err != nil {
+		t.Fatal(err)
+	}
+	if told != 1 {
+		t.Fatalf("told %d times, want once: the second change joins the first", told)
+	}
+}
+
+// A peer's advertisement that is not a valid track or namespace is
+// dropped, and one larger than the budget is not sent.
+func TestCodecRefuses(t *testing.T) {
+	long := make([][]byte, wire.MaxTrackNamespaceFields+1)
+	for i := range long {
+		long[i] = []byte("x")
+	}
+	big := []byte(strings.Repeat("x", wire.MaxFullTrackNameBytes))
+	for what, tr := range map[string]*moqv1.Track{
+		"no namespace":    {Name: []byte("cam1")},
+		"33 fields":       {Namespace: long, Name: []byte("cam1")},
+		"too long a name": {Namespace: [][]byte{[]byte("video")}, Name: big},
+	} {
+		if _, ok := trackInfo(tr, "b"); ok {
+			t.Errorf("a track of %s taken", what)
+		}
+	}
+	if _, ok := namespaceInfo(&moqv1.Namespace{Prefix: long}, "b"); ok {
+		t.Error("a namespace of 33 fields taken")
+	}
+	info, ok := namespaceInfo(&moqv1.Namespace{Prefix: [][]byte{[]byte("room")}}, "b")
+	if !ok || !info.PublishedAt.IsZero() || info.RelayAddr != "b" {
+		t.Errorf("a namespace with no time: %v, %v", info, ok)
+	}
+
+	defer SetBudget(100)()
+	huge := trackOf("a", "cam1", "video")
+	huge.Properties = big
+	parts := syncs([]discovery.TrackInfo{huge, trackOf("a", "cam2", "video"), trackOf("a", "cam0", "video")}, nil)
+	var names []string
+	for _, p := range parts {
+		for _, tr := range p.GetTracks() {
+			names = append(names, string(tr.GetName()))
+		}
+	}
+	if !slices.Equal(names, []string{"cam0", "cam2"}) {
+		t.Fatalf("synced %v, want cam0 and cam2 in order, and not the huge cam1", names)
+	}
+	us := updates(map[track.Key]change[discovery.TrackInfo]{huge.Key: {info: huge}}, nil)
+	if len(us) != 1 || len(us[0].GetPublishedTracks()) != 0 || len(us[0].GetUnpublishedTracks()) != 1 {
+		t.Fatalf("a huge track published: %v, want it unpublished", us)
+	}
+}
+
+// The idle listener accepts nothing, and returns once its ctx ends.
+func TestIdle(t *testing.T) {
+	l := &idle{done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := l.Accept(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Accept with its ctx done: %v", err)
+	}
+	_ = l.Close()
+	if _, err := l.Accept(t.Context()); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Accept once closed: %v", err)
+	}
+	if l.Addr() != nil {
+		t.Fatal("an address")
+	}
+}

@@ -22,9 +22,9 @@ what order, until v0.2.0.
   relay process's goroutine: a send, a monitor or a call to another node
   goes through a process of its own, as in groups.
 - **A node advertises for itself only.** The `RelayAddr` of what a peer
-  sends is that peer's node name, taken from the link, never from the
-  message, and a peer's advertisements go when proc or Membership says it
-  is gone (D10).
+  sends is that peer's node name and incarnation (`a#2`), taken from the
+  link, never from the message, and a peer's advertisements go when proc
+  or Membership says it is gone (D10).
 - **moq-go's types are moq's API where moq-go is the subject** (D3):
   `relay.Config`, `relay.Listener`, `session.Conn` and the rest are not
   wrapped. What moq needs of moq-go is changed there, in
@@ -73,7 +73,11 @@ what order, until v0.2.0.
 go test -race -count=1 ./...                         # the suite; always with -race
 go vet ./... && golangci-lint run ./...              # lint (config in .golangci.yml)
 test -z "$(gofmt -l .)"                              # formatting gate
+buf lint && buf generate                             # after editing a .proto
 ```
+
+`buf generate` needs `protoc-gen-go` v1.36.12, the version CI regenerates
+with.
 
 The gate, as CI runs it. Run it before committing:
 
@@ -81,6 +85,21 @@ The gate, as CI runs it. Run it before committing:
 test -z "$(gofmt -l .)" && go vet ./... && golangci-lint run ./... \
   && go test -race -count=1 ./...
 ```
+
+CI also checks, and so does a change that touches them before it is
+committed: that `buf lint` passes and `buf generate` changes no
+`.pb.go`, and that `third_party`'s `proc.proto` is that of the proc
+`go.mod` requires; and coverage at 100%, which prints nothing when no
+statement is left unrun:
+
+```sh
+go test -count=1 -coverprofile=cover.out . >/dev/null \
+  && awk 'NR > 1 && $2 > 0 { runs[$1] += $NF } END { for (b in runs) if (runs[b] == 0) print b }' cover.out
+```
+
+The tests run each cluster in a `synctest` bubble, over proc's
+`proctest` and an in-memory network of relays (`helpers_test.go`), so
+time passes only when every goroutine waits.
 
 To work on moq with proc or moq-go, a `go.work` (ignored by git) in this
 directory with `use . ../proc ../../floatdrop/moq-go` builds against the

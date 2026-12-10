@@ -1,0 +1,105 @@
+// braid.moq.v1 is what the moq processes of a cluster's nodes say to each
+// other: each one's relay's advertisements, and where its relay listens.
+syntax = "proto3";
+
+package braid.moq.v1;
+
+import "braid/proc/v1/proc.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "braid.services/moq/proto/braid/moq/v1;moqv1";
+
+// Hello, as a call from a courier to the moq process of another node, asks
+// for that node's advertisements; the answer is a Hello that names the
+// process answering. The process called then sends its advertisements to
+// the caller's process, which the call's Hello names.
+message Hello {
+  braid.proc.v1.PID process = 1;
+}
+
+// Found is a courier telling its process that the other node's process
+// answered its Hello, and that it watches that process now.
+message Found {
+  braid.proc.v1.PID process = 1;
+}
+
+// Lost is a courier telling its process that the other node's process did
+// not answer, that the process it watched is gone, or that a send to it
+// failed, and that the courier ends.
+message Lost {
+  // The process the courier watched; unset when Hello was not answered.
+  braid.proc.v1.PID process = 1;
+  // Why: noconnection when that node cannot be reached, did not answer in
+  // time, or a send to it failed; else the error of the Hello, or the exit
+  // reason of the process it watched.
+  string reason = 2;
+}
+
+// Sync, from one node's moq process to another's, lists what the sender's
+// relay advertises, which replaces what the receiver kept for the sender's
+// node. A long list comes in several, the first with first set and the last
+// with more unset.
+message Sync {
+  // The process whose advertisements these are.
+  braid.proc.v1.PID process = 1;
+  // Where the sender's relay is dialed; set in the first part only. Empty:
+  // it is not, and it advertises nothing.
+  string endpoint = 2;
+  repeated Track tracks = 3;
+  repeated Namespace namespaces = 4;
+  bool first = 5;
+  bool more = 6;
+}
+
+// Update, from one node's moq process to the others after its Sync, says
+// what its relay began and stopped advertising. Each track and namespace is
+// in it once. A long one comes in several.
+message Update {
+  repeated Track published_tracks = 1;
+  // Only their namespace and name are set.
+  repeated Track unpublished_tracks = 2;
+  repeated Namespace published_namespaces = 3;
+  repeated Namespace unpublished_namespaces = 4;
+}
+
+// Track is a track a relay advertises.
+message Track {
+  repeated bytes namespace = 1;
+  bytes name = 2;
+  // The Track Properties its publisher attached, opaque.
+  bytes properties = 3;
+  google.protobuf.Timestamp published_at = 4;
+}
+
+// Namespace is a namespace prefix a relay advertises.
+message Namespace {
+  repeated bytes prefix = 1;
+  google.protobuf.Timestamp published_at = 2;
+}
+
+// Flush is a node's store telling its moq process that its relay's
+// advertisements changed, and that the changes are to be sent.
+message Flush {}
+
+// Listing is a moq process's membership watch telling it that a new list
+// of the members begins: what an earlier watch listed is listed again.
+message Listing {}
+
+// MemberEvent is a moq process's membership watch telling it of a node
+// that is up, and whether Select takes it, or of one that left the
+// cluster.
+message MemberEvent {
+  string node = 1;
+  bool up = 2;
+  bool selected = 3;
+  // Which incarnation Membership reported; 0 for whichever.
+  uint64 incarnation = 4;
+}
+
+// Retry is a moq process's note to itself, sent as its node: to ask a node
+// again, or, with no node, to watch the membership again.
+message Retry {
+  string node = 1;
+  // Which of the node's waits it ends: a later one is not ended early.
+  uint64 seq = 2;
+}
