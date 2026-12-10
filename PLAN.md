@@ -60,11 +60,20 @@ process fenced its sender. The fuzzer also found what moq-go did not do:
 detect relays asking each other without end, which Q11 settled as D21,
 and stop with a connection that never sends its `SETUP`. moq-go's
 `draft-22` has both fixed, with `discoverytest` (Q4, D19) and the fix of
-a `memconn` leak the fuzzer found, at 03e5a59, which moq requires. What
-is left of Phase 2 is a night of the fuzzer clean in CI.
+a `memconn` leak the fuzzer found, at 03e5a59, which moq requires.
+Phase 2 is done: the nightly ran clean on e006406. Its first run showed
+that `helloKeepsAds`, which only a test catches since a newer
+incarnation's Sync drops the older's advertisements, was still marked
+for the fuzzer, and the mutation pass found what `Start`'s peer token
+left untested; both are fixed.
 
 Phase 3 is done: the README, the package doc and its example, and
 `docs/DESIGN.md`; the site's page is live.
+
+Phase 4 is done: v0.4.0 was tagged on 2026-12-10, on e006406, after CI,
+the nightly and the mutation pass. Its GitHub release has the notes,
+the module proxy serves it, and braid.services gives it (site b449610).
+Phase 5, Part 2, is next.
 
 ## The API
 
