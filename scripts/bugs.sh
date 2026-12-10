@@ -256,7 +256,7 @@ bug movedTrackKept - $mesh 's/if info, ok := now\.tracks\[k\]; !ok \|\| info\.Re
 bug movedSpaceKept - $mesh 's/if info, ok := now\.spaces\[k\]; !ok \|\| info\.RelayAddr != was\.RelayAddr \{/if _, ok := now.spaces[k]; !ok {/'
 # A newer incarnation's hello keeps the older's advertisements until its
 # Sync comes.
-bug helloKeepsAds Copy $mesh 's/\tif pr != nil \&\& pr\.ads != nil \&\& from\.Incarnation > pr\.relay\.Incarnation \{\n\t\ts\.dropPeer\(pr\)[^\n]*\n\t\}\n//'
+bug helloKeepsAds - $mesh 's/\tif pr != nil \&\& pr\.ads != nil \&\& from\.Incarnation > pr\.relay\.Incarnation \{\n\t\ts\.dropPeer\(pr\)[^\n]*\n\t\}\n//'
 # The wait of a node whose courier ran long is dropped as over for long.
 bug ownWaitPruned - $mesh 's/if s\.peers\[n\] != nil \|\| !s\.over\(w\) \{/if !s.over(w) {/'
 # A forgotten node's newest incarnation known stays once its wait goes:

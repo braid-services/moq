@@ -45,7 +45,7 @@ three-node `proctest` cluster passes each of Phase 1's checks below. Q2,
 Q3, Q6 and Q7 are settled, as D18, D14, D15 and D17.
 
 Phase 2, as of 2026-12-10: FuzzRelays and its corpus, `scripts/bugs.sh`
-with 100 bugs, each caught by a test and the 14 marked for it by the
+with 100 bugs, each caught by a test and the 13 marked for it by the
 fuzzer, `docs/INVARIANTS.md` (I01 to I12) and `scripts/invariants.sh`,
 and both mutation passes, with each survivor explained
 (`testdata/mutation/equivalent.txt`, `//nomutant`). Q4 and Q5 are settled,
