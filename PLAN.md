@@ -28,8 +28,11 @@ deleted; git keeps it.
 ## Status
 
 Drafted 2026-12-10. D2 to D5 are the user's rulings of that day. The other
-decisions are the draft's, and stand until questioned. Nothing is built:
-Phase 0 has not begun, and the GitHub repository does not exist yet.
+decisions are the draft's, and stand until questioned. Phase 0 is under
+way: the module, its CI and CLAUDE.md are in place, and D11 is checked. A
+module outside this one that imports moq-go's `relay`, `quicconn` and
+`wtconn`, at the pseudo-version of `draft-22`'s 4547d8c, builds with no
+`replace`. proc is at v0.4.0, which moq requires.
 
 ## The API
 
@@ -74,7 +77,7 @@ w, err := r.Watch(ctx, p, moq.Namespace("room")) // p receives a *moqv1.Announce
 | D8 | The store replicates as a groups scope does, with a protocol of its own, `braid.moq.v1`: Hello, Sync, Update, a relay process for each peer, `absent` and `unreachable` peers asked again after `Retry`. It is not built on groups: an advertisement carries data (a track's properties, the time it was published), and the relay watches every namespace, where groups watches one group | groups' DESIGN and INVARIANTS are Phase 1's checklist for the protocol. What both need of proc is changed in proc |
 | D9 | The store answers from the node's copy. `Publish*`, `Unpublish*` and `Withdraw` change the copy under a lock and tell the process, which sends: moq-go's registries call them holding their own locks, so none waits on a peer. `Find*` read the copy. A watch gets the copy, then each change. A watcher that falls behind has its channel closed, as the contract asks | The copy is eventually consistent, as groups' is. A node's own advertisements are in it when `Publish*` returns |
 | D10 | A node advertises for itself only. The store takes the `RelayAddr` of what a peer sends from the link's node name, and drops a peer's advertisements when its relay ends, its node cannot be reached, Membership reports it gone, or a newer incarnation says Hello | No TTL and no lease: liveness is proc's. A node that proc cannot reach is not resolved by new subscribers, even if its QUIC endpoint still answers; sessions already open go on |
-| D11 | Dependencies: the standard library, braid.services/proc, protobuf, and moq-go's `relay`, `relay/discovery`, `moqt/session`, `moqt/track`, `moqt/wire` and `moqt/message`. Outside its tests moq imports none of `quicconn`, `wtconn` and `relaynet` | moq compiles without quic-go or webtransport-go. Only an application that imports `wtconn` or `relaynet` copies moq-go's `replace` of webtransport-go into its own go.mod (Phase 0 checks this). What moq needs of moq-go is changed there, not worked around here |
+| D11 | Dependencies: the standard library, braid.services/proc, protobuf, and moq-go's `relay`, `relay/discovery`, `moqt/session`, `moqt/track`, `moqt/wire` and `moqt/message`. Outside its tests moq imports none of `quicconn`, `wtconn` and `relaynet` | moq compiles without quic-go or webtransport-go. An application that imports `quicconn`, `wtconn` or `relaynet` builds with no `replace` (checked in Phase 0). Against upstream webtransport-go, `wtconn` sends without stream priority, which it asks of moq-go's fork by an interface assertion: an application that wants it copies moq-go's `replace`. What moq needs of moq-go is changed there, not worked around here |
 | D12 | Verified on its own, as groups is: <br>• a test per behaviour, on a `proctest` cluster whose relays listen and dial over in-memory connections <br>• a suite of the `DiscoveryStore` contract, run against `MemoryStore` and against moq's store (Q4) <br>• a fuzz target over three nodes: sessions that publish and subscribe, partitions, kills, restarts at new endpoints, slow relays. Once quiet it checks that each node's copy is what the live relays advertise, that no watch missed or repeated an event, and that nothing a gone node advertised remains <br>• `docs/INVARIANTS.md`, with the proc invariants it builds on <br>• coverage at 100%, bugs put back (`scripts/bugs.sh`), mutation testing weekly | No model unless Q5 says otherwise |
 | D13 | The first tag is v0.1.0, requiring proc's latest release and a tagged moq-go (Q1). A release names the MoQT draft its moq-go implements | Before 1.0, a minor release may move to a newer draft, which changes the wire clients speak. Never tag a version not meant to exist |
 
@@ -109,8 +112,9 @@ metrics from `relay.Metrics` (an application passes its own in
 4. `CLAUDE.md`: groups' working rules, with D8 to D12.
 5. CI: gofmt, vet, lint and tests.
 6. braid.services serves `braid.services/moq` (D1).
-7. D11 checked: a module outside the repository that imports moq and
-   `quicconn` builds with no `replace`.
+7. D11 checked: a module outside the repository that imports moq-go's
+   `relay`, `quicconn` and `wtconn` builds with no `replace`. Phase 1
+   checks it again with moq itself.
 
 Done when CI runs on the empty module, and
 `GOPROXY=direct go list -m braid.services/moq@main` resolves from a module
