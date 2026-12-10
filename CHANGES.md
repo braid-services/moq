@@ -1,6 +1,6 @@
 # Changes
 
-## v0.4.0 (unreleased)
+## v0.4.0 (2026-12-10)
 
 The first release of `braid.services/moq`: Media over QUIC for
 braid.services/proc, on floatdrop/moq-go. Each node runs a moq-go relay,
@@ -9,8 +9,9 @@ at one node reaches a subscriber connected to another.
 
 It is pre-1.0: a minor release may break the API or the wire, and its
 notes say how to move. Its minor is proc's, as every module's is. It
-requires proc v0.4.0, and moq-go's `draft-22`,
-which implements draft-ietf-moq-transport-22.
+requires proc v0.4.1, and moq-go's `draft-22` at 03e5a59, which
+implements draft-ietf-moq-transport-22: moq-go tags no versions yet, so
+`go.mod` names a pseudo-version of that commit.
 
 ```sh
 go get braid.services/moq
@@ -64,3 +65,8 @@ and [docs/INVARIANTS.md](docs/INVARIANTS.md) what the package promises.
 - Two relays whose subscribers ask for a track at once can take it from
   each other, and those subscriptions can outlast the subscribers they
   were for (docs/DESIGN.md, Peer relays).
+- A relay asks its own publishers of a namespace first, one at a time,
+  and waits for each answer. A session that publishes a namespace and
+  never answers a `SUBSCRIBE` holds the subscribers at its node until they
+  give up, though another node publishes the track: a publisher answers
+  each `SUBSCRIBE`, declining a track it does not have.

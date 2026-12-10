@@ -17,10 +17,12 @@ every client speaks, and its notes say so.
    version and the date, says what broke and how to move, what was added,
    and what was fixed, and names the MoQT draft. Pushed to main first, so
    that the checks below run on the commit to tag.
-2. **proc and moq-go are releases.** `go.mod` requires a tagged version of
-   each, not a commit of a branch, and `third_party`'s `proc.proto` is
-   proc's, which CI checks. CHANGES.md names moq-go's version and its
-   draft.
+2. **proc is a release.** `go.mod` requires a tagged version of proc,
+   not a commit of a branch, and `third_party`'s `proc.proto` is proc's,
+   which CI checks. moq-go tags no versions yet: `go.mod` requires a
+   pseudo-version of the branch of its draft, `draft-22`, and CHANGES.md
+   names its commit and the draft. Once moq-go tags versions, a release
+   requires one.
 3. **The slow checks** pass on the commit to tag, each dispatched with
    `gh workflow run <file> --ref main`:
    - `nightly.yml`: the suite 25 times on 1, 2, 4 and 8 CPUs, FuzzRelays

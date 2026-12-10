@@ -3,7 +3,7 @@ module braid.services/moq
 go 1.27.1
 
 require (
-	braid.services/proc v0.4.0
+	braid.services/proc v0.4.1
 	github.com/floatdrop/moq-go v0.0.0-20261210155946-03e5a5979e3a
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
