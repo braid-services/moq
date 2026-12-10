@@ -209,9 +209,7 @@ func (w *relaysWorld) startRelay(node string) {
 	cfg := moq.Config{
 		Listener: w.nw.listen(endpoint), Endpoint: endpoint, Dial: w.nw.dial,
 		Membership: &members{up: slices.Clone(w.lists[node])}, Select: takesSelected,
-		// Ends the SUBSCRIBEs moq-go's relays send each other without end
-		// when both advertise a namespace (docs/DESIGN.md).
-		Relay: relay.Config{Logger: quiet, MaxSubscriptionsPerSession: 64},
+		Relay: relay.Config{Logger: quiet},
 	}
 	if w.pinned[node] {
 		cfg.Peers = slices.DeleteFunc(slices.Clone(fuzzNodes), func(n string) bool { return n == node })

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/floatdrop/moq-go/pkg/moqt/message"
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
 	"github.com/floatdrop/moq-go/pkg/relay"
 
@@ -67,7 +68,12 @@ type Config struct {
 	// started again. Default 1s.
 	Retry time.Duration
 	// Relay configures the relay. moq sets its Discovery, RelayAddr and
-	// Dialer, which must be unset.
+	// Dialer, which must be unset. It adds to UpstreamSessionOptions and
+	// PeerRelay: a session the relay dials to another node's carries an
+	// AUTHORIZATION TOKEN of Token Type 0 and value "braid.moq.peer", and a
+	// session that carries one is taken for a peer relay's, whose requests
+	// are served from the relay's own publishers only. An Authorizer that
+	// reads a session's SetupTokens finds it beside the application's.
 	Relay relay.Config
 }
 
@@ -108,6 +114,7 @@ func Start(n *proc.Node, cfg Config) (_ *Relay, err error) {
 	m := newMesh(n, cfg, st)
 	rc := cfg.Relay
 	rc.Discovery, rc.RelayAddr, rc.Dialer = st, st.here, m.dial
+	rc.UpstreamSessionOptions, rc.PeerRelay = marked(rc.UpstreamSessionOptions), peerRelay(rc.PeerRelay)
 	rc.Metrics = m.counts.wrap(rc.Metrics)
 	m.relay = relay.New(listener, rc)
 	a, err := n.Spawn(m.run, proc.WithName(Name), proc.WithLabel(Label), proc.WithInspect(m.inspect))
@@ -115,6 +122,31 @@ func Start(n *proc.Node, cfg Config) (_ *Relay, err error) {
 		return nil, fmt.Errorf("moq: start: %w", err)
 	}
 	return &Relay{m: m, pid: a.PID()}, nil
+}
+
+// peerToken marks the sessions a relay dials to another node's: Token Type
+// 0 is "negotiated out-of-band" (§8.9), here among moq's relays.
+var peerToken = message.Token{AliasType: message.AliasTypeUseValue, TokenValue: []byte("braid.moq.peer")}
+
+// marked adds peerToken to the options of opts.
+func marked(opts func(relayAddr string) []session.Option) func(string) []session.Option {
+	return func(relayAddr string) []session.Option {
+		var all []session.Option
+		if opts != nil {
+			all = opts(relayAddr)
+		}
+		return append(all, session.WithSetupToken(peerToken))
+	}
+}
+
+// peerRelay takes a session that carries peerToken for a peer relay's, and
+// one peer does.
+func peerRelay(peer func(*session.Session) bool) func(*session.Session) bool {
+	return func(sess *session.Session) bool {
+		return slices.ContainsFunc(sess.SetupTokens(), func(tok session.ResolvedToken) bool {
+			return tok.Type == peerToken.TokenType && string(tok.Value) == string(peerToken.TokenValue)
+		}) || peer != nil && peer(sess)
+	}
 }
 
 // PID is the moq process.

@@ -38,6 +38,7 @@ is one run's.
 - [I09](#i09-nothing-a-moq-process-timed-reaches-it-after-it-ends): Nothing a moq process timed reaches it after it ends
 - [I10](#i10-a-retry-counts-only-for-a-wait-the-process-has): A Retry counts only for a wait the process has
 - [I11](#i11-the-inspect-map-names-each-peers-state): The inspect map names each peer's state
+- [I12](#i12-a-relay-asks-no-other-relay-for-a-peer-relay): A relay asks no other relay for a peer relay
 
 ## I01 Every node's copy is the union of what the relays it reaches advertise
 
@@ -60,7 +61,7 @@ relay unpublishes it or withdraws.
   when it is due)
 - **Guards:** FuzzRelays, TestCodecRefuses, TestForgottenPeerKeepsConns, TestListenLate, TestPartsFitALink
 - **FuzzRelays:** Copy, Peers
-- **Broken on purpose:** `updatesUntold` (a node's changes are not told to its peers): TestPartsFitALink, and 18 others; FuzzRelays (Copy, 3 s). `syncOnce` (a hello from a process already reached sends no Sync: a peer that lost this node's advertisements gets none again): TestForgottenPeerKeepsConns, and 8 others; FuzzRelays (Peers, 2 s). `emptyNoSync` (a node that advertises nothing sends no Sync): TestForgottenPeerKeepsConns, and 41 others; FuzzRelays (Peers, 2 s). `syncPartsAlone` (each part of a Sync is taken as the whole of it): TestPartsFitALink, and 2 others. `oneBigPart` (a Sync or an Update goes in one part, however large): TestPartsFitALink, and 1 other. `tooLargeKept` (a track too large to send keeps the version peers hold): TestCodecRefuses. `changeUntold` (a change does not wake the moq process): TestPartsFitALink, and 18 others; FuzzRelays (Copy, 2 s). `listenLate` (changes made before the moq process ran wait for the next): TestListenLate.
+- **Broken on purpose:** `updatesUntold` (a node's changes are not told to its peers): TestPartsFitALink, and 20 others; FuzzRelays (Copy, 3 s). `syncOnce` (a hello from a process already reached sends no Sync: a peer that lost this node's advertisements gets none again): TestForgottenPeerKeepsConns, and 8 others; FuzzRelays (Peers, 2 s). `emptyNoSync` (a node that advertises nothing sends no Sync): TestForgottenPeerKeepsConns, and 41 others; FuzzRelays (Peers, 2 s). `syncPartsAlone` (each part of a Sync is taken as the whole of it): TestPartsFitALink, and 2 others. `oneBigPart` (a Sync or an Update goes in one part, however large): TestPartsFitALink, and 1 other. `tooLargeKept` (a track too large to send keeps the version peers hold): TestCodecRefuses. `changeUntold` (a change does not wake the moq process): TestPartsFitALink, and 20 others; FuzzRelays (Copy, 2 s). `listenLate` (changes made before the moq process ran wait for the next): TestListenLate.
 
 ## I02 A node's advertisements are what its running moq process said last
 
@@ -256,3 +257,22 @@ state under `peer <node>`: `syncing`, `synced`, `absent` or
 - **Builds on:** proc's I41 (the map Inspect returns is the caller's)
 - **Guards:** TestInspect
 - **Broken on purpose:** `inspectNoPeers` (the inspect map names no peer): TestInspect, and 71 others. `uncounted` (the relay's sessions and subscriptions are not counted): TestInspect, and 2 others.
+
+## I12 A relay asks no other relay for a peer relay
+
+A request one node's relay sends another's, a `SUBSCRIBE`,
+`TRACK_STATUS` or `FETCH`, is served from the other relay's own
+publishers: that relay asks no third relay, and not the first back. So
+relays that both advertise a namespace answer a `SUBSCRIBE` for a track
+neither carries, each asking its own publishers once, and a track of a
+namespace published at several nodes reaches a subscriber at any of
+them. What `Config.Relay`'s `UpstreamSessionOptions` and `PeerRelay` do
+goes on beside.
+
+- **Enforced by:** `Start` adds `peerToken` to the options of each
+  session the relay dials (`marked`), and takes a session that carries it
+  for a peer relay's (`peerRelay`), whose requests moq-go serves from the
+  relay's own publishers
+- **Builds on:** moq-go's `relay.Config.PeerRelay`
+- **Guards:** TestNamespaceAtTwoNodesNoTrack, TestRelayHooksKept
+- **Broken on purpose:** `peersUnmarked` (the sessions a relay dials to another node's are not marked: two relays that both advertise a namespace ask each other for its tracks without end): TestNamespaceAtTwoNodesNoTrack, TestRelayHooksKept. `peersUnrecognized` (a session marked as a peer relay's is not taken for one): TestNamespaceAtTwoNodesNoTrack. `appOptionsDropped` (the UpstreamSessionOptions of Config.Relay go unsent): TestRelayHooksKept. `appPeerIgnored` (the PeerRelay of Config.Relay goes unasked): TestRelayHooksKept.

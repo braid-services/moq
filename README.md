@@ -65,11 +65,10 @@ moq-go's relay does with any `DiscoveryStore`. So:
 - A relay advertises only what its own sessions publish, so a track never
   travels through a third relay: it goes from the publisher's node to the
   subscriber's.
-- **Publish a namespace at one node.** Relays that both advertise a
-  namespace ask each other for its tracks, and moq-go detects no loop: a
-  `SUBSCRIBE` for a track that neither relay has a publisher of goes back
-  and forth until `relay.Config.MaxSubscriptionsPerSession` refuses one.
-  Set it.
+- A namespace may be published at several nodes. A relay asks each node
+  that advertises it, and a relay asked by another asks only its own
+  publishers: moq marks the sessions its relays dial each other
+  (`relay.Config.PeerRelay`).
 
 Objects travel over QUIC, from relay to relay, through `Config.Dial`.
 proc's links carry only what tells a relay where a track is: each relay's
@@ -121,7 +120,7 @@ session's SETUP, say:
 ```go
 cfg.Relay.UpstreamSessionOptions = func(relayAddr string) []session.Option {
 	return []session.Option{session.WithSetupToken(message.Token{
-		AliasType: message.AliasTypeUseValue, TokenType: peerToken, TokenValue: credential(),
+		AliasType: message.AliasTypeUseValue, TokenType: clusterToken, TokenValue: credential(),
 	})}
 }
 
@@ -129,10 +128,16 @@ cfg.Relay.UpstreamSessionOptions = func(relayAddr string) []session.Option {
 // of the cluster, which subscribes on behalf of its own clients
 func isPeer(sess *session.Session) bool {
 	return slices.ContainsFunc(sess.SetupTokens(), func(t session.ResolvedToken) bool {
-		return t.Type == peerToken && valid(t.Value)
+		return t.Type == clusterToken && valid(t.Value)
 	})
 }
 ```
+
+moq adds a token of its own to the sessions its relays dial each other:
+Token Type 0, value `braid.moq.peer`. It proves nothing. A relay serves
+the requests of a session that carries it from its own publishers only,
+so a client that sends it narrows only its own routing. An `Authorizer`
+that reads a session's `SetupTokens` finds it beside the application's.
 
 ## Inspection
 

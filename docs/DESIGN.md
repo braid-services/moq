@@ -199,17 +199,22 @@ of it (D3):
   reach also publishes their namespace (D16). A relay advertises a
   namespace only for a `PUBLISH_NAMESPACE` of its own sessions, so no
   subscription loops through a third relay (D14).
-- **No loop detection.** Two relays that both advertise a namespace take
-  each other for publishers of its tracks: "Relays MUST send SUBSCRIBE
-  messages to all matching publishers" (§7.6). A `SUBSCRIBE` for a track
-  that neither carries goes back and forth without end, each relay asking
-  the other again. The subscriptions they do take from each other outlive
-  the subscribers they were for. moq-go's STATUS.md puts loop detection
-  out of scope. `relay.Config.MaxSubscriptionsPerSession` ends the first,
-  and the fuzzer's relays set it. Until moq-go serves a peer relay's
-  request from its own publishers only (Q11), a namespace is published at
-  one node. Even then a partition can make two advertisers, since it
-  leaves a node's older advertisements in its peers' copies (D10).
+- **Peer relays.** Two relays that both advertise a namespace take each
+  other for publishers of its tracks: "Relays MUST send SUBSCRIBE messages
+  to all matching publishers" (§7.6), and moq-go detects no loop, so a
+  `SUBSCRIBE` for a track that neither carries would go back and forth
+  without end. moq marks each session a relay dials to another node's
+  with an AUTHORIZATION TOKEN of Token Type 0, which is "negotiated
+  out-of-band" (§8.9) and so needs no registration, and takes a session
+  that carries one for a peer relay's (`relay.Config.PeerRelay`, D21).
+  moq-go serves a peer relay's `SUBSCRIBE`, `TRACK_STATUS` and `FETCH`
+  from the relay's own publishers only, so a request goes one hop, from
+  the subscriber's relay to the publisher's. A client that sends the token
+  narrows only its own routing. A track the relay already carries is
+  served as it is, from another relay too: two relays whose subscribers
+  ask at once can take a track from each other, and those subscriptions
+  can outlast the subscribers they were for. An object that comes twice
+  is dropped (§7.3).
 - **A requester that gives up.** A relay goes on getting a track upstream
   after its subscriber gives up, until every publisher it asked answers. A
   session that publishes a namespace and never answers a `SUBSCRIBE` holds

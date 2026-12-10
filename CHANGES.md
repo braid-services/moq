@@ -36,6 +36,10 @@ and [docs/INVARIANTS.md](docs/INVARIANTS.md) what the package promises.
   with the subscriptions over them.
 - A relay that stops withdraws its advertisements before it sends its
   clients GOAWAY.
+- A namespace may be published at several nodes: the sessions a relay
+  dials to another node's carry an AUTHORIZATION TOKEN of Token Type 0,
+  and a relay serves a session that carries one from its own publishers
+  only, so relays do not ask each other back.
 - The `moq` process's inspect map: the relay's endpoint, sessions,
   subscriptions, tracks, namespaces and peers, with each peer's state.
 
@@ -48,15 +52,15 @@ and [docs/INVARIANTS.md](docs/INVARIANTS.md) what the package promises.
   leaked its goroutine for good, and one that a close overtook left the
   peer's half in the accept queue, untracked. moq's fuzzer found it.
 - `relay`: `Stop` no longer races a `Start`, an accept or a `Connect` it
-  overtakes.
+  overtakes, and gives a connection still awaiting its `SETUP` the
+  `GoawayTimeout` grace rather than waiting for it: one from a relay that
+  crashed before sending it held the stop until QUIC's idle timeout.
+- `relay`: `Config.PeerRelay` says which accepted sessions are other
+  relays'; their requests are served from the relay's own publishers
+  only.
 
 ### Known issues
 
-- Relays that both advertise a namespace ask each other for its tracks:
-  moq-go detects no loop, so a `SUBSCRIBE` for a track that neither has a
-  publisher of goes back and forth until
-  `relay.Config.MaxSubscriptionsPerSession` refuses one. Publish a
-  namespace at one node, and set it.
-- A node's `moq` process stops only once each connection its relay
-  accepted has sent its `SETUP` or ended: one from a relay that crashed
-  before sending it holds the stop until QUIC's idle timeout.
+- Two relays whose subscribers ask for a track at once can take it from
+  each other, and those subscriptions can outlast the subscribers they
+  were for (docs/DESIGN.md, Peer relays).
