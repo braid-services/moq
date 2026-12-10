@@ -622,7 +622,7 @@ func declining(t *testing.T, sess *session.Session) *atomic.Int32 {
 // peerRelays starts a relay at each of names, all asking one another and
 // synced. Each takes a few subscriptions a session at most, so that relays
 // that asked each other without end would soon be refused.
-func peerRelays(t *testing.T, names ...string) map[string]*moq.Relay {
+func peerRelays(t *testing.T, names ...string) (map[string]*moq.Relay, *network) {
 	t.Helper()
 	c := proctest.New(t, names...)
 	nw := newNetwork()
@@ -634,16 +634,15 @@ func peerRelays(t *testing.T, names ...string) map[string]*moq.Relay {
 		})
 	}
 	synctest.Wait()
-	return rs
+	return rs, nw
 }
 
 // Two nodes that both advertise a namespace answer a SUBSCRIBE for a track
 // neither carries: each relay asked by the other asks its own publisher
 // only, not the first back.
-// Guards I12.
 func TestNamespaceAtTwoNodesNoTrack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		rs := peerRelays(t, "a", "b")
+		rs, _ := peerRelays(t, "a", "b")
 		asked := map[string]*atomic.Int32{}
 		for name, r := range rs {
 			pub := connect(t, r)
@@ -668,7 +667,7 @@ func TestNamespaceAtTwoNodesNoTrack(t *testing.T) {
 // relay.
 func TestNamespaceAtTwoNodes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		rs := peerRelays(t, "a", "b")
+		rs, _ := peerRelays(t, "a", "b")
 		pubA := connect(t, rs["a"])
 		announce(t, pubA, "video")
 		declined := declining(t, pubA)
@@ -705,7 +704,8 @@ func (l *tokenLog) AuthorizeSubscribe(_ context.Context, sess *session.Session, 
 
 // Config.Relay's UpstreamSessionOptions and PeerRelay go on beside moq's:
 // a's relay gets b's token with moq's, and b takes a client its PeerRelay
-// names for a peer relay's, asking a for nothing on its behalf.
+// names for a peer relay's, asking a for nothing on its behalf, and serves
+// one it does not name from a.
 // Guards I12.
 func TestRelayHooksKept(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -736,26 +736,64 @@ func TestRelayHooksKept(t *testing.T) {
 		publish(t, pub, "cam1", "video")
 		synctest.Wait()
 
-		conn, err := nw.dial(t.Context(), proc.NodeID{}, "b")
-		if err != nil {
-			t.Fatal(err)
-		}
-		client, err := session.Client(t.Context(), conn, session.WithSetupToken(app))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = client.Close(0, "done") }()
-		_, err = client.Subscribe(t.Context(), &message.Subscribe{Namespace: ns("video"), Name: []byte("cam1")})
+		_, err := dialClient(t, nw, "b", app).Subscribe(t.Context(), &message.Subscribe{Namespace: ns("video"), Name: []byte("cam1")})
 		if rej, ok := errors.AsType[*session.RequestRejectedError](err); !ok || rej.Code != moqt.RequestDoesNotExist {
 			t.Fatalf("the client b takes for a peer relay's: Subscribe %v, want DOES_NOT_EXIST", err)
 		}
 
-		subscribe(t, connect(t, rs["b"]), "cam1", []string{"video"})
+		subscribe(t, dialClient(t, nw, "b"), "cam1", []string{"video"})
 		log.mu.Lock()
 		defer log.mu.Unlock()
 		if len(log.seen) != 1 || len(log.seen[0]) != 2 || log.seen[0][0].Type != app.TokenType ||
 			log.seen[0][1].Type != 0 || string(log.seen[0][1].Value) != "braid.moq.peer" {
 			t.Fatalf("a's relay was sent SUBSCRIBEs with tokens %+v, want one, with b's and moq's", log.seen)
 		}
+	})
+}
+
+// dialClient is a session with the relay at endpoint, dialed over nw as a
+// program outside the cluster would, with toks in its SETUP.
+func dialClient(t *testing.T, nw *network, endpoint string, toks ...message.Token) *session.Session {
+	t.Helper()
+	conn, err := nw.dial(t.Context(), proc.NodeID{}, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := make([]session.Option, 0, len(toks))
+	for _, tok := range toks {
+		opts = append(opts, session.WithSetupToken(tok))
+	}
+	sess, err := session.Client(t.Context(), conn, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close(0, "done") })
+	return sess
+}
+
+// Only moq's token, of Token Type 0 and its value, makes a client a peer
+// relay's: b serves it from b's publishers only, and serves one with no
+// token, or a token of another value or type, from a. Each asks for a
+// track b does not carry yet, as b serves one it carries to any client.
+// Guards I12.
+func TestPeerTokenExact(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rs, nw := peerRelays(t, "a", "b")
+		pub := connect(t, rs["a"])
+		announce(t, pub, "video")
+		for _, name := range []string{"cam0", "cam1", "cam2", "cam3"} {
+			publish(t, pub, name, "video")
+		}
+		synctest.Wait()
+		tok := func(typ uint64, value string) message.Token {
+			return message.Token{AliasType: message.AliasTypeUseValue, TokenType: typ, TokenValue: []byte(value)}
+		}
+		_, err := dialClient(t, nw, "b", tok(0, "braid.moq.peer")).Subscribe(t.Context(), &message.Subscribe{Namespace: ns("video"), Name: []byte("cam0")})
+		if rej, ok := errors.AsType[*session.RequestRejectedError](err); !ok || rej.Code != moqt.RequestDoesNotExist {
+			t.Fatalf("a client with moq's token: Subscribe %v, want DOES_NOT_EXIST", err)
+		}
+		subscribe(t, dialClient(t, nw, "b"), "cam1", []string{"video"})
+		subscribe(t, dialClient(t, nw, "b", tok(0, "braid.moq.other")), "cam2", []string{"video"})
+		subscribe(t, dialClient(t, nw, "b", tok(7, "braid.moq.peer")), "cam3", []string{"video"})
 	})
 }

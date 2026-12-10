@@ -287,7 +287,7 @@ func (s *mesh) saw(node string, pr *peer, inc uint64) (older bool) {
 		}
 		pr.incarnation = inc
 		s.locked(func() {
-			if inc > s.incs[node] {
+			if inc > s.incs[node] { //nomutant:conditionals-boundary each conn older than incs was hung up as incs passed it, and dial keeps none after: the same inc again closes nothing new
 				s.incs[node] = inc
 				s.hangUp(node, inc)
 			}
