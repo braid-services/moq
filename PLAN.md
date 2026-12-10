@@ -45,15 +45,24 @@ three-node `proctest` cluster passes each of Phase 1's checks below. Q2,
 Q3, Q6 and Q7 are settled, as D18, D14, D15 and D17.
 
 Phase 2, as of 2026-12-10: FuzzRelays and its corpus, `scripts/bugs.sh`
-with 88 bugs, each caught by a test, `docs/INVARIANTS.md` (I01 to I11)
-and `scripts/invariants.sh`, and the mutation workflow. Porting groups'
-tests found one bug, fixed: a newer incarnation's hello left the older's
-advertisements until its Sync came. moq-go's `discoverytest` (Q4, D19)
-and a `memconn` leak the fuzzer found are committed in moq-go, on the
-local branch `braid-moq` off `draft-22`, not yet pushed: until they are,
-moq builds against the checkout with a `go.work`, and `TestStoreContract`
-waits. Phase 3's README, package doc, example and `docs/DESIGN.md` are
-written, and the site's page is on its branch `moq-module`.
+with 91 bugs, each caught by a test and the 12 marked for it by the
+fuzzer, `docs/INVARIANTS.md` (I01 to I11) and `scripts/invariants.sh`,
+and both mutation passes, with each survivor explained
+(`testdata/mutation/equivalent.txt`, `//nomutant`). Q4 and Q5 are settled,
+as D19 and D20. Porting groups' tests found one bug, fixed: a newer
+incarnation's hello left the older's advertisements until its Sync came.
+Two more were found and fixed: connections to a crashed incarnation's
+relay kept its subscriptions, and a dial a newer incarnation overtook was
+kept. The fuzzer also found what moq-go does not do (Q11, and
+`relay.Stop` waiting for a `SETUP` that never comes), which `CHANGES.md`
+lists as known issues. moq-go's `discoverytest` (Q4, D19) and a `memconn` leak the
+fuzzer found are committed in moq-go, on the local branch `braid-moq` off
+`draft-22`, not yet pushed: until they are, moq builds against the
+checkout with a `go.work`. What is left of Phase 2 is a night of the
+fuzzer clean in CI, once pushed.
+
+Phase 3 is done: the README, the package doc and its example, and
+`docs/DESIGN.md`; the site's page is on its branch `moq-module`.
 
 ## The API
 
@@ -107,6 +116,7 @@ w, err := r.Watch(ctx, p, moq.Namespace("room")) // p receives a *moqv1.Announce
 | D17 | moq-go's upstream pool keeps a session to a relay until its connection ends, whatever Discovery says since (Q7). A peer whose relay stops ends it with GOAWAY; one whose host crashes leaves it open until QUIC's idle timeout. So that no subscriber waits that long, a `RelayAddr` names the incarnation, and a node that comes back is a new entry in the pool. `TestCrashedPeerSession` holds it, over a test network a cut silences | The old entry lingers until the idle timeout, unused. Nothing changes in moq-go |
 | D18 | A session from a peer relay is served as a client's is, and judged by `relay.Config.Authorizer` (Q2). moq adds no check: a token the dialing relay sends in its SETUP, from `relay.Config.UpstreamSessionOptions`, proves it to the application's `Authorizer`, which reads it with `Session.SetupTokens`, as proc's `Admit` judges a link | The README shows the pattern. An `Authorizer` that asks a process is not in Part 1 or Part 2 |
 | D19 | The `DiscoveryStore` contract is a suite in moq-go, `relay/discovery/discoverytest`, which `MemoryStore`'s tests and moq's `TestStoreContract` run (Q4) | A second store anywhere runs the same suite. moq-go's `memconn` fix, a refused stream open that ended neither half, came with it |
+| D20 | No Quint model of the Hello, Sync and Update protocol in v0.4.0 (Q5): FuzzRelays, whose checker checks each promise on every run, and the bugs put back check it | A model follows if a bug put back escapes the fuzzer and the tests, groups' rule |
 
 ## Open questions
 
@@ -116,7 +126,6 @@ settles it, and moves to the decisions once settled.
 | # | Question | Default | Settled in |
 |---|---|---|---|
 | Q1 | moq-go has no tagged version, only the `draft-22` branch. Does moq v0.4.0 wait for a moq-go tag? | Yes: moq-go tags a version before Phase 4. Until then go.mod requires a pseudo-version of `draft-22` | Phase 4 |
-| Q5 | Does the Hello, Sync and Update protocol get a Quint model checked with TLC, as leader's election does? | No model in v0.4.0: the fuzz target and the bugs put back come first, and a model follows if a bug escapes them (groups' rule) | Phase 2 |
 | Q11 | Two relays that both advertise a namespace ask each other for its tracks without end (DESIGN.md, What is moq-go's): moq-go detects no loop. Does v0.4.0 wait for moq-go to serve a peer relay's request from its own publishers only, and how does a relay know a peer's session: a SETUP option moq-go's upstream pool sends, which needs a provisional registration (§16.4), or a `relay.Config` hook the application answers, as D18's token does? | Yes, it waits. The hook: no wire change in moq-go, and moq answers it for the sessions its relays open to each other, which it marks through `UpstreamSessionOptions`; a client that marks itself only narrows its own routing. Until then the README says to publish a namespace at one node and to set `MaxSubscriptionsPerSession` | Phase 4 |
 | Q8 | Part 2: does an object reach a mailbox as a `*moqv1.Object`, a copy for each, and what does a full mailbox do to the subscription? | Yes, and a refused object is missed with no `Down`, as a pubsub event is. `Connect` stays for a program that must not pay for the copy. Measured before it is settled | Phase 5 |
 | Q9 | Part 2: what does `Publish` add to `session.Session.Publish`: only ownership by a process, or groups and subgroups of its own? | Only ownership: the publication ends with its process, and objects are written with moq-go's `Publication` | Phase 5 |
