@@ -107,14 +107,28 @@ type mesh struct {
 	waits    map[string]*wait    // nodes lost or forgotten, by name
 	seq      uint64              // the last wait's: no two waits share one
 
+	// mu guards what the relay's goroutines read: peers, conns, incs, and
+	// a peer's ads, process, endpoint and relay, which the moq process
+	// writes under it and reads without.
 	mu    sync.RWMutex
 	peers map[string]*peer
+	incs  map[string]uint64 // each node's newest incarnation known, which outlives its peer
+	conns map[uint64]dialed // what dial made, until it ends, by a sequence
+	next  uint64            // the last conn's sequence
+}
+
+// dialed is a connection dial made to the relay of node's newest
+// incarnation known as it was made.
+type dialed struct {
+	node string
+	conn session.Conn
 }
 
 func newMesh(n *proc.Node, cfg Config, st *store) *mesh {
 	return &mesh{
 		cfg: cfg, n: n, here: n.ID().Name, st: st, counts: &counts{},
 		couriers: map[proc.PID]string{}, waits: map[string]*wait{}, peers: map[string]*peer{},
+		incs: map[string]uint64{}, conns: map[uint64]dialed{},
 	}
 }
 
@@ -212,7 +226,7 @@ func (s *mesh) reply(m proc.Msg[proto.Message], resp proto.Message, err error) {
 		return
 	}
 	answer := func() { _ = m.Reply(resp, err) }
-	if m.From.Node == s.here {
+	if m.From.Node == s.here { //nomutant:conditionals-negation the caller is answered either way: the spawn keeps a dial off the moq process
 		answer()
 		return
 	}
@@ -271,6 +285,12 @@ func (s *mesh) saw(node string, pr *peer, inc uint64) (older bool) {
 			w.failures = 0
 		}
 		pr.incarnation = inc
+		s.locked(func() {
+			if inc > s.incs[node] {
+				s.incs[node] = inc
+				s.hangUp(node)
+			}
+		})
 	}
 	return inc < pr.incarnation
 }
@@ -418,15 +438,16 @@ func (s *mesh) hello(m proc.Msg[proto.Message], from proc.PID) {
 	if from.Incarnation != 0 && from.Incarnation < s.known(node, pr) {
 		return // a late hello from an incarnation older than one it is known to have
 	}
+	if pr != nil && pr.ads != nil && from.Incarnation > pr.relay.Incarnation {
+		s.dropPeer(pr) // an older incarnation's: no relay answers at their address
+	}
 	switch {
 	case pr == nil || pr.courier.IsZero():
 		pr = s.reach(node, true)
 	case pr.reached.IsZero():
 		// Its courier is saying hello: what it finds, or its failure, is
 		// weighed against this hello then, as if the hello came after.
-		if newer(from, pr.hailed) {
-			pr.hailed = from
-		}
+		pr.hailed = newest(pr.hailed, from)
 	case pr.reached == from:
 		s.sync(pr)
 	case newer(from, pr.reached):
@@ -466,14 +487,14 @@ func (s *mesh) prune() {
 // over says whether w has been over for so long, 32 times Retry, that the
 // node, asked again only now, starts its count of losses over.
 func (s *mesh) over(w *wait) bool {
-	return time.Since(w.until) > s.cfg.Retry<<maxBackoff
+	return time.Since(w.until) > s.cfg.Retry<<maxBackoff //nomutant:conditionals-boundary a nanosecond at the boundary decides nothing promised
 }
 
 // outlasted starts node's count of losses in a row over if pr's courier,
 // which ends, lasted longer than the wait before it.
 func (s *mesh) outlasted(node string, pr *peer) {
 	if w := s.waits[node]; w != nil && w.failures > 0 && !pr.found.IsZero() {
-		if time.Since(pr.found) >= s.cfg.Retry<<min(w.failures-1, maxBackoff) {
+		if time.Since(pr.found) >= s.cfg.Retry<<min(w.failures-1, maxBackoff) { //nomutant:conditionals-boundary a nanosecond at the boundary decides nothing promised
 			w.failures = 0
 		}
 	}
@@ -486,12 +507,20 @@ func newer(a, b proc.PID) bool {
 	return a.Incarnation > b.Incarnation || a.Incarnation == b.Incarnation && a.ID > b.ID
 }
 
+// newest is the later process of a and b, as newer says.
+func newest(a, b proc.PID) proc.PID {
+	if newer(b, a) {
+		return b
+	}
+	return a
+}
+
 // wrote is node writing to this process, over from, with no courier to it
 // running: one forgotten, or lost. It is asked again, at once unless it
 // waits to be, and syncs again; a write over the courier a Sync of a
 // process seen to end came over, or an older one, changes nothing.
 func (s *mesh) wrote(node string, from proc.PID) {
-	if w := s.waits[node]; w == nil || w.goneVia.IsZero() || newer(from, w.goneVia) {
+	if w := s.waits[node]; w == nil || newer(from, w.goneVia) {
 		s.reach(node, false)
 	}
 }
@@ -499,7 +528,7 @@ func (s *mesh) wrote(node string, from proc.PID) {
 // gone says whether process, of node's, is one seen to end, or older.
 func (s *mesh) gone(node string, process proc.PID) bool {
 	w := s.waits[node]
-	return w != nil && !w.gone.IsZero() && !newer(process, w.gone)
+	return w != nil && !newer(process, w.gone)
 }
 
 // found is pr's courier reaching its process: it is sent this one's
@@ -531,11 +560,9 @@ func (s *mesh) lost(node string, pr *peer, process proc.PID, reason string) {
 	if !process.IsZero() && reason != proc.ReasonNoConnection {
 		// process ended, and with it its couriers.
 		w := s.wait(node)
-		if newer(process, w.gone) {
-			w.gone = process
-		}
-		if !newer(pr.viaOf, process) && newer(pr.via, w.goneVia) {
-			w.goneVia = pr.via
+		w.gone = newest(w.gone, process)
+		if !newer(pr.viaOf, process) {
+			w.goneVia = newest(w.goneVia, pr.via)
 		}
 	}
 	s.dropPeer(pr)
@@ -548,7 +575,7 @@ func (s *mesh) lost(node string, pr *peer, process proc.PID, reason string) {
 		w.state = unreachable
 	}
 	delay := s.cfg.Retry << min(w.failures, maxBackoff)
-	s.seq++
+	s.seq++ //nomutant:increment-decrement a wait's seq need only differ from those before it
 	w.seq, w.until = s.seq, time.Now().Add(delay)
 	w.timer = s.after(delay, &moqv1.Retry{Node: node, Seq: w.seq})
 	w.failures++
@@ -631,33 +658,30 @@ func (s *mesh) dropPeer(pr *peer) {
 }
 
 // apply changes the copy from what a peer advertised, old, to what it
-// advertises, now, each under the RelayAddr it came with.
+// advertises, now. Both are of one RelayAddr: a newer incarnation's hello
+// drops the older's before its Sync comes.
 func (s *mesh) apply(old, now *ads) {
 	ctx := context.Background()
 	for k, was := range old.tracks {
-		if info, ok := now.tracks[k]; !ok || info.RelayAddr != was.RelayAddr {
+		if _, ok := now.tracks[k]; !ok {
 			_ = s.st.copy.UnpublishTrack(ctx, k, was.RelayAddr)
 		}
 	}
 	for k, was := range old.spaces {
-		if info, ok := now.spaces[k]; !ok || info.RelayAddr != was.RelayAddr {
+		if _, ok := now.spaces[k]; !ok {
 			_ = s.st.copy.UnpublishNamespace(ctx, was.Prefix, was.RelayAddr)
 		}
 	}
 	for k, info := range now.tracks {
-		if was, ok := old.tracks[k]; !ok || !sameTrack(was, info) {
+		if was, ok := old.tracks[k]; !ok || string(was.Properties) != string(info.Properties) || !was.PublishedAt.Equal(info.PublishedAt) {
 			_ = s.st.copy.PublishTrack(ctx, info)
 		}
 	}
 	for k, info := range now.spaces {
-		if was, ok := old.spaces[k]; !ok || was.RelayAddr != info.RelayAddr || !was.PublishedAt.Equal(info.PublishedAt) {
+		if was, ok := old.spaces[k]; !ok || !was.PublishedAt.Equal(info.PublishedAt) {
 			_ = s.st.copy.PublishNamespace(ctx, info)
 		}
 	}
-}
-
-func sameTrack(a, b discovery.TrackInfo) bool {
-	return a.RelayAddr == b.RelayAddr && string(a.Properties) == string(b.Properties) && a.PublishedAt.Equal(b.PublishedAt)
 }
 
 // relayAddr is the RelayAddr of the relay of node id: its name and
@@ -669,9 +693,8 @@ func (s *mesh) synced(from proc.PID, b *moqv1.Sync) {
 	node := from.Node
 	if s.gone(node, proc.PIDFromProto(b.GetProcess())) {
 		// Of a process seen to end, sent before it did, as is what its courier sends next.
-		if w := s.waits[node]; newer(from, w.goneVia) {
-			w.goneVia = from
-		}
+		w := s.waits[node]
+		w.goneVia = newest(w.goneVia, from)
 		return
 	}
 	pr := s.peers[node]
@@ -846,7 +869,37 @@ func (s *mesh) dial(ctx context.Context, addr string) (session.Conn, error) {
 	case s.cfg.Dial == nil:
 		return nil, fmt.Errorf("moq: dial relay %q: Config.Dial is not set", addr)
 	}
-	return s.cfg.Dial(ctx, id, endpoint)
+	conn, err := s.cfg.Dial(ctx, id, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var seq uint64
+	s.locked(func() {
+		if s.incs[node] <= id.Incarnation {
+			s.next++ //nomutant:increment-decrement a conn's sequence need only differ from those before it, and from 0
+			seq = s.next
+			s.conns[seq] = dialed{node, conn}
+		}
+	})
+	if seq == 0 {
+		_ = conn.CloseWithError(0, "moq: a newer incarnation runs")
+		return nil, fmt.Errorf("moq: dial relay %q: its node came back since", addr)
+	}
+	context.AfterFunc(conn.Context(), func() { s.locked(func() { delete(s.conns, seq) }) })
+	return conn, nil
+}
+
+// hangUp closes the connections dial made to node's relays, as a newer
+// incarnation of node than any known is seen: all are of older ones, which
+// a host that crashed leaves open and silent until QUIC's idle timeout.
+// moq-go would keep their subscriptions, and add new subscribers to them,
+// until then. s.mu is held.
+func (s *mesh) hangUp(node string) {
+	for _, d := range s.conns {
+		if d.node == node {
+			go func() { _ = d.conn.CloseWithError(0, "moq: a newer incarnation runs") }()
+		}
+	}
 }
 
 func (s *mesh) inspect() map[string]string {

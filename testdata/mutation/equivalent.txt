@@ -1,0 +1,28 @@
+# Mutants of the package that scripts/mutate.sh reports as living and that
+# are equivalent: nothing observable changes, or only which of the errors
+# the package's contract allows comes back. One a line, "key  why it is
+# equivalent", the key as the script prints it: the first 16 hex digits of
+# the SHA-1 of the file's name, the lines the mutant changes with two lines
+# around them, and the lines that replace them, with no line numbers. A
+# mutant whose hash an earlier one in the same file has, in line order,
+# gets "-n" appended, n counting from 2. An edit to those lines makes a new
+# key, and the survivor is judged again. The script never removes a defer
+# or go statement, a :=, a send or a return, or a statement directly in a
+# select case, but it empties a whole branch, those included. gremlins'
+# equivalent mutants are marked on their line instead: //nomutant:<type>
+# <reason>.
+671a6e60cdbf7245  mesh.go stop: Stop has returned, after which Start only logs and returns nil; waiting keeps its goroutine within the process's life.
+ea4db0f9d0fcec6d  mesh.go reply: proc's Reply of a message that is no call returns ErrNotCall and does nothing, and the process spawned for it ends at once.
+72ae1916e2783376  mesh.go reply: a caller on this node is answered from a process of its own as it is from the moq process.
+b257fe080f2495ca  mesh.go flush: a peer drops the Updates of a relay with no endpoint (updated, which updateOfUndialed breaks), and its Sync carries none.
+fcb5b684b1cf59d5  mesh.go sync: the changes left go after the Sync, on the Flush the store sent: each is its key's newest change, which says what the Sync said, and apply changes the copy only on a difference.
+e999dbc4ab8e22cb  mesh.go member: a peer with no courier waits, its advertisements dropped with its last courier, so dropPeer does nothing, Exit of no PID fails, and connect starts the courier declare's reach would; saw starts the count over, as reach's over would.
+f885f7b1635280cf  mesh.go hello: with no advertisements held, dropPeer drops only a Sync under way, and the hello is of a courier whose Found sends a whole Sync after it.
+5e1b8b68a20750c7  mesh.go lost: newest of a process and none is the process, so w.gone stays; a peer's via and viaOf are set together, so with no viaOf, goneVia stays too.
+90a32fbd8255107d  mesh.go retry: only connect stops a wait's timer, and it starts a courier, so the node's peer, if any, has one; lost starts a timer of a new seq once it ends.
+7ad556b60e33618c  mesh.go retry: a wait's timer runs only while its node has no courier: lost starts it once the courier ends, and connect stops it.
+07376ae1de1d354f  mesh.go synced: a part after a Sync's first comes over the courier the first did, which this case let through then; via changes only as a Sync ends, which resets incomingVia.
+43f00320fc646829  mesh.go updated: a peer with no courier waits, its advertisements dropped with its last courier: wrote's reach only keeps its state, and the Update is dropped as one before a Sync.
+f49ffe06d411bbb0  mesh.go updated: a peer has no advertisements before its first Sync, when via is none, or after dropPeer, which clears its endpoint with them: the Update is dropped either way.
+f62099d90a3f6568  mesh.go down: a log line.
+539f37d7e00407f9  mesh.go courier: the Hello call has returned, and its context ends at its timeout anyway.

@@ -32,13 +32,12 @@ type store struct {
 	copy *discovery.MemoryStore
 	here string
 
-	mu        sync.Mutex
-	tracks    map[track.Key]discovery.TrackInfo
-	spaces    map[string]discovery.NamespaceInfo // by namespaceKey
-	tracksTo  map[track.Key]change[discovery.TrackInfo]
-	spacesTo  map[string]change[discovery.NamespaceInfo]
-	withdrawn bool
-	notify    func() // tells the moq process that changes wait; nil until it runs
+	mu       sync.Mutex
+	tracks   map[track.Key]discovery.TrackInfo
+	spaces   map[string]discovery.NamespaceInfo // by namespaceKey
+	tracksTo map[track.Key]change[discovery.TrackInfo]
+	spacesTo map[string]change[discovery.NamespaceInfo]
+	notify   func() // tells the moq process that changes wait; nil until it runs
 }
 
 var _ discovery.DiscoveryStore = (*store)(nil)
@@ -58,13 +57,10 @@ func (s *store) PublishTrack(ctx context.Context, info discovery.TrackInfo) erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.withdrawn {
-		return discovery.ErrWithdrawn
-	}
 	if info.PublishedAt.IsZero() {
 		info.PublishedAt = time.Now()
 	}
-	if err := s.copy.PublishTrack(ctx, info); err != nil {
+	if err := s.copy.PublishTrack(ctx, info); err != nil { // ErrWithdrawn once withdrawn
 		return err
 	}
 	s.tracks[info.Key] = info
@@ -98,13 +94,10 @@ func (s *store) PublishNamespace(ctx context.Context, info discovery.NamespaceIn
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.withdrawn {
-		return discovery.ErrWithdrawn
-	}
 	if info.PublishedAt.IsZero() {
 		info.PublishedAt = time.Now()
 	}
-	if err := s.copy.PublishNamespace(ctx, info); err != nil {
+	if err := s.copy.PublishNamespace(ctx, info); err != nil { // ErrWithdrawn once withdrawn
 		return err
 	}
 	k := namespaceKey(info.Prefix)
@@ -141,13 +134,9 @@ func (s *store) Withdraw(ctx context.Context, relayAddr string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.withdrawn {
-		return nil
-	}
 	if err := s.copy.Withdraw(ctx, relayAddr); err != nil {
 		return err
 	}
-	s.withdrawn = true
 	s.changed(func() {
 		for k, info := range s.tracks {
 			s.tracksTo[k] = change[discovery.TrackInfo]{info: info, gone: true}

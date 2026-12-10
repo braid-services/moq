@@ -3,10 +3,13 @@ package moq
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/floatdrop/moq-go/pkg/moqt/track"
 	"github.com/floatdrop/moq-go/pkg/moqt/wire"
@@ -24,6 +27,7 @@ func trackOf(addr string, name string, fields ...string) discovery.TrackInfo {
 
 // The store takes its own relay's advertisements only, and none once
 // withdrawn; what its copy refuses, it refuses.
+// Guards I04, I06.
 func TestStoreRefuses(t *testing.T) {
 	ctx := t.Context()
 	s := newStore("a")
@@ -119,24 +123,37 @@ func TestStoreReads(t *testing.T) {
 	}
 }
 
-// A process that listens late hears of the changes already waiting.
+// A process that listens late hears of the changes already waiting, and
+// one that listens with none waiting hears nothing; a change that joins
+// others waiting tells it nothing.
+// Guards I01.
 func TestListenLate(t *testing.T) {
+	told := 0
+	newStore("a").listen(func() { told++ })
+	if told != 0 {
+		t.Fatalf("told %d times of no change", told)
+	}
+	ctx := t.Context()
 	s := newStore("a")
-	if err := s.PublishTrack(t.Context(), trackOf("a", "cam1", "video")); err != nil {
+	if err := s.PublishTrack(ctx, trackOf("a", "cam1", "video")); err != nil {
 		t.Fatal(err)
 	}
-	told := 0
+	if err := s.PublishNamespace(ctx, discovery.NamespaceInfo{Prefix: wire.Namespace("video"), RelayAddr: "a"}); err != nil {
+		t.Fatal(err)
+	}
 	s.listen(func() { told++ })
-	if err := s.PublishTrack(t.Context(), trackOf("a", "cam2", "video")); err != nil {
+	if err := s.PublishTrack(ctx, trackOf("a", "cam2", "video")); err != nil {
 		t.Fatal(err)
 	}
 	if told != 1 {
-		t.Fatalf("told %d times, want once: the second change joins the first", told)
+		t.Fatalf("told %d times, want once: the third change joins the first two", told)
 	}
 }
 
 // A peer's advertisement that is not a valid track or namespace is
-// dropped, and one larger than the budget is not sent.
+// dropped, one larger than the budget is not sent, and a removal is sent
+// as the track's name.
+// Guards I01.
 func TestCodecRefuses(t *testing.T) {
 	long := make([][]byte, wire.MaxTrackNamespaceFields+1)
 	for i := range long {
@@ -152,8 +169,17 @@ func TestCodecRefuses(t *testing.T) {
 			t.Errorf("a track of %s taken", what)
 		}
 	}
-	if _, ok := namespaceInfo(&moqv1.Namespace{Prefix: long}, "b"); ok {
-		t.Error("a namespace of 33 fields taken")
+	for what, prefix := range map[string][][]byte{"33 fields": long, "too many bytes": {big, []byte("x")}} {
+		if _, ok := namespaceInfo(&moqv1.Namespace{Prefix: prefix}, "b"); ok {
+			t.Errorf("a namespace of %s taken", what)
+		}
+	}
+	// At the limits, each is taken.
+	if _, ok := trackInfo(&moqv1.Track{Namespace: long[1:], Name: big[len(long)-1:]}, "b"); !ok {
+		t.Error("a track of 32 fields and the most bytes refused")
+	}
+	if _, ok := namespaceInfo(&moqv1.Namespace{Prefix: [][]byte{big}}, "b"); !ok {
+		t.Error("a namespace of the most bytes refused")
 	}
 	info, ok := namespaceInfo(&moqv1.Namespace{Prefix: [][]byte{[]byte("room")}}, "b")
 	if !ok || !info.PublishedAt.IsZero() || info.RelayAddr != "b" {
@@ -177,6 +203,16 @@ func TestCodecRefuses(t *testing.T) {
 	if len(us) != 1 || len(us[0].GetPublishedTracks()) != 0 || len(us[0].GetUnpublishedTracks()) != 1 {
 		t.Fatalf("a huge track published: %v, want it unpublished", us)
 	}
+	cam := trackOf("a", "cam2", "video")
+	cam.Properties = []byte("p")
+	SetBudget(proto.Size(trackProto(cam)))
+	if us := updates(map[track.Key]change[discovery.TrackInfo]{cam.Key: {info: cam}}, nil); len(us) != 1 || len(us[0].GetPublishedTracks()) != 1 {
+		t.Fatalf("a track of the budget's size sent as %v, want it published", us)
+	}
+	us = updates(map[track.Key]change[discovery.TrackInfo]{cam.Key: {info: cam, gone: true}}, nil)
+	if gone := us[0].GetUnpublishedTracks(); len(gone) != 1 || gone[0].GetProperties() != nil || gone[0].GetPublishedAt() != nil {
+		t.Fatalf("a removal sent as %v, want the track's name", gone)
+	}
 }
 
 // The idle listener accepts nothing, and returns once its ctx ends.
@@ -193,5 +229,21 @@ func TestIdle(t *testing.T) {
 	}
 	if l.Addr() != nil {
 		t.Fatal("an address")
+	}
+}
+
+// Parts hold up to budget bytes: an item of budget bytes goes alone, two
+// that make budget together share one, and one larger is dropped.
+func TestParts(t *testing.T) {
+	defer SetBudget(10)()
+	var p parts[string]
+	for _, it := range []struct {
+		s    string
+		size int
+	}{{"a", 10}, {"b", 4}, {"c", 6}, {"d", 1}, {"e", 11}} {
+		p.add(it.s, it.size)
+	}
+	if got := fmt.Sprint(p.done()); got != "[[a] [b c] [d]]" {
+		t.Fatalf("parts %s, want [[a] [b c] [d]]", got)
 	}
 }

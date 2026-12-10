@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -47,13 +48,15 @@ func newNetwork() *network {
 // cut makes the connections dialed to endpoint go silent, as a crashed
 // host's do over QUIC until the idle timeout: the dialer's writes are
 // lost, its reads wait, and it sees its connection open until the test
-// ends, though a stream it opens anew fails.
+// ends, though a stream it opens anew fails. The host's own half closes,
+// for a crashed host keeps none.
 func (nw *network) cut(t *testing.T, endpoint string) {
 	nw.once.Do(func() { t.Cleanup(func() { close(nw.end) }) })
 	nw.mu.Lock()
 	defer nw.mu.Unlock()
 	for _, l := range nw.lines[endpoint] {
 		l.dead.Store(true)
+		_ = l.Conn.CloseWithError(0, "cut") // the line hides it from the dialer
 	}
 }
 
@@ -75,7 +78,7 @@ func (nw *network) dial(ctx context.Context, _ proc.NodeID, endpoint string) (se
 		return nil, fmt.Errorf("no listener at %q", endpoint)
 	}
 	a, b := memconn.Pair(0)
-	ln := &line{Conn: a, end: nw.end}
+	ln := &line{Conn: a, end: nw.end, closed: make(chan struct{})}
 	ln.ctx = ln.alive(a.Context())
 	nw.mu.Lock()
 	nw.lines[endpoint] = append(nw.lines[endpoint], ln)
@@ -88,6 +91,11 @@ func (nw *network) dial(ctx context.Context, _ proc.NodeID, endpoint string) (se
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// dialRelay is a relay.Config.Dialer, which moq sets.
+func (*network) dialRelay(context.Context, string) (session.Conn, error) {
+	return nil, errors.New("not dialed")
 }
 
 func (nw *network) dialed(endpoint string) int {
@@ -135,20 +143,15 @@ func start(t *testing.T, nw *network, n *proc.Node, endpoint string, peers ...st
 }
 
 // cluster is nodes a, b and c, each with a relay at an endpoint of its
-// name that asks the others, and all of them synced.
+// name, all of them synced. Each has all three as Peers, as one list for
+// every node would: a node passes over its own name.
 func cluster(t *testing.T) (*proctest.Cluster, *network, map[string]*moq.Relay) {
 	t.Helper()
 	c := proctest.New(t, "a", "b", "c")
 	nw := newNetwork()
 	rs := map[string]*moq.Relay{}
 	for _, name := range []string{"a", "b", "c"} {
-		var others []string
-		for _, o := range []string{"a", "b", "c"} {
-			if o != name {
-				others = append(others, o)
-			}
-		}
-		rs[name] = start(t, nw, c.Node(name), name, others...)
+		rs[name] = start(t, nw, c.Node(name), name, "a", "b", "c")
 	}
 	synctest.Wait()
 	for name, r := range rs {
@@ -221,18 +224,22 @@ func subscribe(t *testing.T, sess *session.Session, name string, fields []string
 // write writes payloads as the objects of group, on one subgroup of pub.
 func write(t *testing.T, pub *session.Publication, group uint64, payloads ...string) {
 	t.Helper()
+	if err := writeGroup(pub, group, payloads...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeGroup(pub *session.Publication, group uint64, payloads ...string) error {
 	sg, err := pub.OpenSubgroup(message.SubgroupHeader{SubgroupIDMode: message.SubgroupIDExplicit, GroupID: group})
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	for i, p := range payloads {
 		if err := sg.WriteObjectAt(uint64(i), &message.SubgroupObject{Payload: []byte(p)}); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
-	if err := sg.Close(); err != nil {
-		t.Fatal(err)
-	}
+	return sg.Close()
 }
 
 // reads is the payloads of the next subgroup stream sess accepts, once it
@@ -289,6 +296,21 @@ func namespaces(t *testing.T, sess *session.Session, prefix ...string) <-chan st
 		}
 	}()
 	return out
+}
+
+// next is what ch gives next, within a minute: a test whose bug leaves ch
+// empty fails at once, though the relays' timers keep the bubble's clock
+// running.
+func next[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(time.Minute):
+		t.Fatal("nothing came within a minute")
+	}
+	var zero T
+	return zero
 }
 
 func is(t *testing.T, what string, got, want any) {
@@ -498,22 +520,34 @@ func subscription(name string, fields ...string) *message.Subscribe {
 // line is the dialer's side of a connection, which a cut silences.
 type line struct {
 	session.Conn
-	dead atomic.Bool
-	end  chan struct{}
-	ctx  context.Context
+	dead   atomic.Bool
+	end    chan struct{}
+	ctx    context.Context
+	closed chan struct{} // closed as the dialer closes it
+	once   sync.Once
 }
 
 // alive is a context done with ctx, unless the line is cut first: then it
-// is done as the test ends.
+// is done as the test ends, or the dialer closes the line.
 func (l *line) alive(ctx context.Context) context.Context {
 	out, cancel := context.WithCancel(context.Background())
 	context.AfterFunc(ctx, func() {
 		if l.dead.Load() {
-			<-l.end
+			select {
+			case <-l.end:
+			case <-l.closed:
+			}
 		}
 		cancel()
 	})
 	return out
+}
+
+// CloseWithError ends the line at once, cut or not, as closing a QUIC
+// connection ends it on the side that closes it.
+func (l *line) CloseWithError(code uint64, reason string) error {
+	l.once.Do(func() { close(l.closed) })
+	return l.Conn.CloseWithError(code, reason)
 }
 
 // wait, once the line is cut, holds what failed until the test ends.
@@ -521,6 +555,7 @@ func (l *line) wait(ctx context.Context, err error) error {
 	if err != nil && l.dead.Load() {
 		select {
 		case <-l.end:
+		case <-l.closed:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -535,7 +570,7 @@ func (l *line) OpenStream() (session.Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stream{l: l, r: s, w: s, ctx: l.alive(s.Context())}, nil
+	return l.stream(s, s, l.alive(s.Context())), nil
 }
 
 func (l *line) OpenUniStream() (session.SendStream, error) {
@@ -543,7 +578,7 @@ func (l *line) OpenUniStream() (session.SendStream, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stream{l: l, w: s, ctx: l.alive(s.Context())}, nil
+	return l.stream(nil, s, l.alive(s.Context())), nil
 }
 
 func (l *line) AcceptStream(ctx context.Context) (session.Stream, error) {
@@ -551,7 +586,7 @@ func (l *line) AcceptStream(ctx context.Context) (session.Stream, error) {
 	if err != nil {
 		return nil, l.wait(ctx, err)
 	}
-	return &stream{l: l, r: s, w: s, ctx: l.alive(s.Context())}, nil
+	return l.stream(s, s, l.alive(s.Context())), nil
 }
 
 func (l *line) AcceptUniStream(ctx context.Context) (session.ReceiveStream, error) {
@@ -559,7 +594,7 @@ func (l *line) AcceptUniStream(ctx context.Context) (session.ReceiveStream, erro
 	if err != nil {
 		return nil, l.wait(ctx, err)
 	}
-	return &stream{l: l, r: s}, nil
+	return l.stream(s, nil, nil), nil
 }
 
 func (l *line) SendDatagram(p []byte) error {
@@ -574,17 +609,25 @@ func (l *line) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 	return p, l.wait(ctx, err)
 }
 
-// stream is a stream of a line: either half may be nil.
+// stream is a stream of a line: either half may be nil. reading ends as
+// its reader cancels the read, which ends it at once on a cut line too.
 type stream struct {
-	l   *line
-	r   session.ReceiveStream
-	w   session.SendStream
-	ctx context.Context
+	l       *line
+	r       session.ReceiveStream
+	w       session.SendStream
+	ctx     context.Context
+	reading context.Context
+	stop    context.CancelFunc
+}
+
+func (l *line) stream(r session.ReceiveStream, w session.SendStream, ctx context.Context) *stream {
+	reading, stop := context.WithCancel(context.Background())
+	return &stream{l: l, r: r, w: w, ctx: ctx, reading: reading, stop: stop}
 }
 
 func (s *stream) Read(p []byte) (int, error) {
 	n, err := s.r.Read(p)
-	return n, s.l.wait(context.Background(), err)
+	return n, s.l.wait(s.reading, err)
 }
 
 func (s *stream) Write(p []byte) (int, error) {
@@ -594,7 +637,10 @@ func (s *stream) Write(p []byte) (int, error) {
 	return s.w.Write(p)
 }
 
-func (s *stream) Close() error             { return s.w.Close() }
-func (s *stream) CancelWrite(code uint64)  { s.w.CancelWrite(code) }
-func (s *stream) CancelRead(code uint64)   { s.r.CancelRead(code) }
+func (s *stream) Close() error            { return s.w.Close() }
+func (s *stream) CancelWrite(code uint64) { s.w.CancelWrite(code) }
+func (s *stream) CancelRead(code uint64) {
+	s.stop()
+	s.r.CancelRead(code)
+}
 func (s *stream) Context() context.Context { return s.ctx }

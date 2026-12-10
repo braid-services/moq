@@ -8,7 +8,7 @@ process, and routes tracks between the relays of a cluster. moq is the
 relays' `DiscoveryStore`: each node's relay process keeps a copy of what
 every relay advertises, replicated over proc, and the relays dial each
 other over QUIC to carry objects. [PLAN.md](PLAN.md) says what comes and in
-what order, until v0.2.0.
+what order, until Part 2 is released.
 
 ## Working rules
 
@@ -83,19 +83,27 @@ The gate, as CI runs it. Run it before committing:
 
 ```sh
 test -z "$(gofmt -l .)" && go vet ./... && golangci-lint run ./... \
-  && go test -race -count=1 ./...
+  && scripts/invariants.sh && go test -race -count=1 ./...
 ```
 
 CI also checks, and so does a change that touches them before it is
 committed: that `buf lint` passes and `buf generate` changes no
 `.pb.go`, and that `third_party`'s `proc.proto` is that of the proc
-`go.mod` requires; and coverage at 100%, which prints nothing when no
-statement is left unrun:
+`go.mod` requires; coverage at 100%, which prints nothing when no
+statement is left unrun; and that each bug of `scripts/bugs.sh`, put
+back, fails a test:
 
 ```sh
 go test -count=1 -coverprofile=cover.out . >/dev/null \
   && awk 'NR > 1 && $2 > 0 { runs[$1] += $NF } END { for (b in runs) if (runs[b] == 0) print b }' cover.out
+scripts/bugs.sh
 ```
+
+A bug in moq-go's code is put back in the moq-go the build uses: the
+checkout a `go.work` names, else the module cache's. `scripts/bugs.sh
+fuzz` has FuzzRelays find the bugs marked for it, in a copy of the tree
+built with `GOWORK=off`, and `.github/workflows/nightly.yml` fuzzes for
+hours each night.
 
 The tests run each cluster in a `synctest` bubble, over proc's
 `proctest` and an in-memory network of relays (`helpers_test.go`), so

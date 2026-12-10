@@ -47,7 +47,8 @@ type Config struct {
 	// publishes, and only that.
 	Dial func(ctx context.Context, peer proc.NodeID, endpoint string) (session.Conn, error)
 	// Peers are nodes asked for their relays' advertisements from the start,
-	// whatever Membership reports, by name; none may be empty.
+	// whatever Membership reports, by name; none may be empty. The node's own
+	// name is passed over.
 	Peers []string
 	// Membership reports the nodes of the cluster: each one it reports up
 	// that Select takes is asked for its advertisements, and each one it

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("xZC1$Lc\x9521Bi\xda=\xf3z180Z0101010Y210")

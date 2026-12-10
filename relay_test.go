@@ -11,9 +11,11 @@ import (
 
 	"github.com/floatdrop/moq-go/pkg/moqt/message"
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
+	"github.com/floatdrop/moq-go/pkg/moqt/session/memconn"
 	"github.com/floatdrop/moq-go/pkg/relay"
 	"github.com/floatdrop/moq-go/pkg/relay/discovery"
 
+	"braid.services/proc"
 	"braid.services/proc/proctest"
 
 	"braid.services/moq"
@@ -32,7 +34,7 @@ func TestTrackAcrossNodes(t *testing.T) {
 		subscribe(t, sub, "cam1", []string{"video"})
 		got := reads(t, sub)
 		write(t, cam, 0, "x", "y", "z")
-		is(t, "objects at b", <-got, []string{"x", "y", "z"})
+		is(t, "objects at b", next(t, got), []string{"x", "y", "z"})
 	})
 }
 
@@ -44,7 +46,7 @@ func TestNamespaceAcrossNodes(t *testing.T) {
 		seen := namespaces(t, connect(t, rs["b"]), "room")
 		room := announce(t, connect(t, rs["a"]), "room", "42")
 		synctest.Wait()
-		is(t, "announced at b", <-seen, "+/42")
+		is(t, "announced at b", next(t, seen), "+/42")
 		for _, r := range rs {
 			advertised(t, r, "a /room/42") // b's relay announces it, and advertises nothing
 		}
@@ -53,7 +55,7 @@ func TestNamespaceAcrossNodes(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		is(t, "ended at b", <-seen, "-/42")
+		is(t, "ended at b", next(t, seen), "-/42")
 	})
 }
 
@@ -64,11 +66,11 @@ func TestKilledNodeDropped(t *testing.T) {
 		seen := namespaces(t, connect(t, rs["b"]), "room")
 		announce(t, connect(t, rs["a"]), "room", "42")
 		synctest.Wait()
-		is(t, "announced at b", <-seen, "+/42")
+		is(t, "announced at b", next(t, seen), "+/42")
 
 		c.Kill("a")
 		synctest.Wait()
-		is(t, "dropped at b", <-seen, "-/42")
+		is(t, "dropped at b", next(t, seen), "-/42")
 		is(t, "a at b", inspect(t, c.Node("b"), rs["b"])["peer a"], "unreachable")
 	})
 }
@@ -104,7 +106,7 @@ func TestRendezvousAcrossNodes(t *testing.T) {
 		}
 		got := reads(t, sub)
 		write(t, audio, 0, "x")
-		is(t, "objects at b", <-got, []string{"x"})
+		is(t, "objects at b", next(t, got), []string{"x"})
 	})
 }
 
@@ -127,7 +129,7 @@ func TestRestartAtNewEndpoint(t *testing.T) {
 		subscribe(t, sub, "cam1", []string{"video"})
 		got := reads(t, sub)
 		write(t, cam, 0, "x")
-		is(t, "objects at b", <-got, []string{"x"})
+		is(t, "objects at b", next(t, got), []string{"x"})
 		is(t, "dials of a's old endpoint", nw.dialed("a"), 0)
 		is(t, "dials of a2", nw.dialed("a2"), 1)
 	})
@@ -147,7 +149,7 @@ func TestCrashedPeerSession(t *testing.T) {
 		subscribe(t, sub, "cam1", []string{"video"})
 		got := reads(t, sub)
 		write(t, cam, 0, "x")
-		is(t, "objects at b, before", <-got, []string{"x"})
+		is(t, "objects at b, before", next(t, got), []string{"x"})
 
 		nw.cut(t, "a")
 		c.Kill("a")
@@ -160,13 +162,14 @@ func TestCrashedPeerSession(t *testing.T) {
 		subscribe(t, sub, "cam2", []string{"video"})
 		got = reads(t, sub)
 		write(t, cam, 0, "y")
-		is(t, "objects at b, after", <-got, []string{"y"})
+		is(t, "objects at b, after", next(t, got), []string{"y"})
 		is(t, "dials of a2", nw.dialed("a2"), 1)
 	})
 }
 
 // A relay whose process is asked to exit withdraws what it advertised, and
 // sends its sessions GOAWAY.
+// Guards I06.
 func TestExitWithdraws(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "b")
@@ -186,14 +189,14 @@ func TestExitWithdraws(t *testing.T) {
 		pub.OnGoaway(func(*message.Goaway) { close(goaway) })
 		announce(t, pub, "room", "42")
 		synctest.Wait()
-		is(t, "announced at b", <-seen, "+/42")
+		is(t, "announced at b", next(t, seen), "+/42")
 
 		if err := c.Node("a").Exit(t.Context(), ra.PID(), "bye"); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		is(t, "withdrawn at b", <-seen, "-/42")
-		<-goaway
+		is(t, "withdrawn at b", next(t, seen), "-/42")
+		next(t, goaway)
 		reason, err := c.Node("a").Wait(t.Context(), ra.PID())
 		if err != nil {
 			t.Fatal(err)
@@ -219,7 +222,7 @@ func TestAlone(t *testing.T) {
 		subscribe(t, sub, "cam1", []string{"video"})
 		got := reads(t, sub)
 		write(t, cam, 0, "x", "y")
-		is(t, "objects", <-got, []string{"x", "y"})
+		is(t, "objects", next(t, got), []string{"x", "y"})
 		info := inspect(t, c.Node("a"), r)
 		is(t, "peers", info["peers"], "0")
 		is(t, "sessions", info["sessions"], "2")
@@ -228,14 +231,24 @@ func TestAlone(t *testing.T) {
 	})
 }
 
+// Guards I07.
 func TestStartRefuses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a")
 		n := c.Node("a")
 		nw := newNetwork()
+		// accept is what l's Accept returns within a second: net.ErrClosed
+		// at once, for a listener Start closed.
+		accept := func(l relay.Listener) error {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, err := l.Accept(ctx)
+			return err
+		}
 		for name, cfg := range map[string]moq.Config{
 			"Discovery":   {Listener: nw.listen("d"), Relay: relay.Config{Discovery: discovery.NewMemoryStore()}},
 			"RelayAddr":   {Listener: nw.listen("r"), Relay: relay.Config{RelayAddr: "x"}},
+			"Dialer":      {Listener: nw.listen("x"), Relay: relay.Config{Dialer: nw.dialRelay}},
 			"empty peer":  {Listener: nw.listen("p"), Peers: []string{"b", ""}},
 			"no listener": {Endpoint: "a"},
 		} {
@@ -243,7 +256,7 @@ func TestStartRefuses(t *testing.T) {
 				t.Errorf("%s: Start succeeded", name)
 			}
 			if cfg.Listener != nil {
-				if _, err := cfg.Listener.Accept(t.Context()); !errors.Is(err, net.ErrClosed) {
+				if err := accept(cfg.Listener); !errors.Is(err, net.ErrClosed) {
 					t.Errorf("%s: the listener of a Start that failed accepts: %v", name, err)
 				}
 			}
@@ -255,7 +268,7 @@ func TestStartRefuses(t *testing.T) {
 		if _, err := moq.Start(n, moq.Config{Listener: l, Relay: relay.Config{Logger: quiet}}); err == nil {
 			t.Error("a second Start on one node succeeded")
 		}
-		if _, err := l.Accept(t.Context()); !errors.Is(err, net.ErrClosed) {
+		if err := accept(l); !errors.Is(err, net.ErrClosed) {
 			t.Errorf("the listener of a Start that failed accepts: %v", err)
 		}
 	})
@@ -278,8 +291,8 @@ func TestNoRelayThroughAnother(t *testing.T) {
 		subscribe(t, subC, "cam1", []string{"video"})
 		gotB, gotC := reads(t, subB), reads(t, subC)
 		write(t, cam, 0, "x")
-		is(t, "objects at b", <-gotB, []string{"x"})
-		is(t, "objects at c", <-gotC, []string{"x"})
+		is(t, "objects at b", next(t, gotB), []string{"x"})
+		is(t, "objects at c", next(t, gotC), []string{"x"})
 		is(t, "dials of a", nw.dialed("a"), 2)
 		is(t, "dials of b", nw.dialed("b"), 0)
 		is(t, "dials of c", nw.dialed("c"), 0)
@@ -309,8 +322,8 @@ func (failing) Accept(context.Context) (session.Conn, error) { return nil, error
 func (failing) Addr() net.Addr                               { return nil }
 func (failing) Close() error                                 { return nil }
 
-// Metrics that time the fanout queue still do, and the relay's own counts
-// go on.
+// Metrics that time the fanout queue still do, the relay's own counts go
+// on, and both see sessions and subscriptions end.
 func TestQueueMetrics(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a")
@@ -323,20 +336,265 @@ func TestQueueMetrics(t *testing.T) {
 		announce(t, pub, "video")
 		cam := publish(t, pub, "cam1", "video")
 		sub := connect(t, r)
-		subscribe(t, sub, "cam1", []string{"video"})
+		subscription := subscribe(t, sub, "cam1", []string{"video"})
 		got := reads(t, sub)
 		write(t, cam, 0, "x")
-		is(t, "objects", <-got, []string{"x"})
+		is(t, "objects", next(t, got), []string{"x"})
 		if m.dequeued.Load() == 0 {
 			t.Fatal("ObjectDequeued never called")
 		}
-		is(t, "subscriptions", inspect(t, c.Node("a"), r)["subscriptions"], "1")
+		counted := func(what string, sessions, subscriptions int) {
+			t.Helper()
+			info := inspect(t, c.Node("a"), r)
+			is(t, what+", the relay's", []string{info["sessions"], info["subscriptions"]}, []int{sessions, subscriptions})
+			is(t, what+", Metrics'", []int32{m.sessions.Load(), m.subscriptions.Load()}, []int{sessions, subscriptions})
+		}
+		counted("open", 2, 1)
+		if err := subscription.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		counted("the subscription closed", 2, 0)
+		if err := sub.Close(0, "done"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		counted("the session closed", 1, 0)
 	})
 }
 
 type queued struct {
 	relay.NopMetrics
-	dequeued atomic.Int32
+	dequeued                atomic.Int32
+	sessions, subscriptions atomic.Int32 // open
 }
 
 func (q *queued) ObjectDequeued(relay.TrackRef, bool, time.Time, time.Time) { q.dequeued.Add(1) }
+func (q *queued) SessionOpened(relay.Leg)                                   { q.sessions.Add(1) }
+func (q *queued) SessionClosed(relay.Leg)                                   { q.sessions.Add(-1) }
+func (q *queued) SubscriptionOpened(relay.TrackRef)                         { q.subscriptions.Add(1) }
+func (q *queued) SubscriptionClosed(relay.TrackRef)                         { q.subscriptions.Add(-1) }
+
+// A node that crashes and comes back with the same track is subscribed to
+// anew: b's subscription over the session it kept to a's old relay, which
+// a cut leaves open and silent, takes no new subscriber.
+// Guards I08.
+func TestCrashedPeerSameTrack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, nw, rs := cluster(t)
+		pub := connect(t, rs["a"])
+		announce(t, pub, "video")
+		cam := publish(t, pub, "cam1", "video")
+		synctest.Wait()
+		old := connect(t, rs["b"])
+		subscribe(t, old, "cam1", []string{"video"})
+		got := reads(t, old)
+		write(t, cam, 0, "x")
+		is(t, "objects at b, before", next(t, got), []string{"x"})
+
+		nw.cut(t, "a")
+		c.Kill("a")
+		synctest.Wait()
+		ra := start(t, nw, c.Restart("a"), "a2", "b", "c")
+		pub = connect(t, ra)
+		announce(t, pub, "video")
+		cam = publish(t, pub, "cam1", "video")
+		synctest.Wait()
+		sub := connect(t, rs["b"])
+		subscribe(t, sub, "cam1", []string{"video"})
+		got = reads(t, sub)
+		write(t, cam, 1, "y") // its groups go on from the last
+		is(t, "objects at b, after", next(t, got), []string{"y"})
+	})
+}
+
+// A node that comes back closes the connections to its older relays only:
+// c's subscription to b's track goes on as a crashes and comes back, of an
+// incarnation newer than b's.
+func TestCrashedPeerOthersKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, nw, rs := cluster(t)
+		pub := connect(t, rs["b"])
+		announce(t, pub, "video")
+		cam := publish(t, pub, "cam1", "video")
+		synctest.Wait()
+		sub := connect(t, rs["c"])
+		subscribe(t, sub, "cam1", []string{"video"})
+		got := reads(t, sub)
+		write(t, cam, 0, "x")
+		is(t, "objects at c, before", next(t, got), []string{"x"})
+
+		nw.cut(t, "a")
+		c.Kill("a")
+		a := c.Restart("a")
+		if a.ID().Incarnation <= c.Node("b").ID().Incarnation {
+			t.Fatalf("a came back as %v, not newer than b's %v", a.ID(), c.Node("b").ID())
+		}
+		start(t, nw, a, "a2", "a", "b", "c")
+		synctest.Wait()
+		got = reads(t, sub)
+		write(t, cam, 1, "y")
+		is(t, "objects at c, after", next(t, got), []string{"y"})
+	})
+}
+
+// A node forgotten for so long that its wait went, then reported up again,
+// keeps the connections to its relay: no newer incarnation of it runs.
+// Here a's subscriber takes b's track throughout, and c's loss drops b's
+// wait.
+// Guards I01.
+func TestForgottenPeerKeepsConns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "b", "c")
+		nw := newNetwork()
+		mem := &members{up: []proc.Member{selected("b"), selected("c")}}
+		ra := run(t, c.Node("a"), moq.Config{Dial: nw.dial, Membership: mem, Select: takesSelected})
+		rb := start(t, nw, c.Node("b"), "b")
+		start(t, nw, c.Node("c"), "c")
+		pub := connect(t, rb)
+		announce(t, pub, "video")
+		cam := publish(t, pub, "cam1", "video")
+		synctest.Wait()
+		sub := connect(t, ra)
+		subscribe(t, sub, "cam1", []string{"video"})
+		group := func(g uint64, payload string) {
+			t.Helper()
+			got := reads(t, sub)
+			write(t, cam, g, payload)
+			is(t, "objects at a", next(t, got), []string{payload})
+		}
+		group(0, "x")
+
+		mem.emit(selected("b"), false)
+		synctest.Wait()
+		wantPeers(t, c.Node("a"), ra, "c synced")
+		time.Sleep(time.Minute)
+		mem.emit(selected("c"), false)
+		synctest.Wait()
+		group(1, "y")
+		mem.emit(selected("b"), true)
+		synctest.Wait()
+		wantPeers(t, c.Node("a"), ra, "b synced")
+		group(2, "z")
+	})
+}
+
+// A dial that a newer incarnation of its node overtakes is closed, and
+// fails: no relay answers at the incarnation it was to reach.
+func TestDialOvertaken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "b")
+		nw := newNetwork()
+		start(t, nw, c.Node("a"), "a", "b")
+		gate := make(chan struct{})
+		var conn session.Conn
+		rb, err := moq.Start(c.Node("b"), moq.Config{
+			Peers: []string{"a"},
+			Dial: func(context.Context, proc.NodeID, string) (session.Conn, error) {
+				<-gate
+				conn, _ = memconn.Pair(0)
+				return conn, nil
+			},
+			Relay: relay.Config{Logger: quiet},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		dialed := make(chan error, 1)
+		go func() {
+			_, err := moq.Dial(t.Context(), rb, moq.RelayAddr(c.Node("a").ID()))
+			dialed <- err
+		}()
+		synctest.Wait()
+		c.Kill("a")
+		start(t, nw, c.Restart("a"), "a2", "b")
+		synctest.Wait()
+		close(gate)
+		if err := next(t, dialed); err == nil {
+			t.Fatal("b dialed the relay of a's incarnation that came back since")
+		}
+		select {
+		case <-conn.Context().Done():
+		default:
+			t.Fatal("the connection to it is open")
+		}
+	})
+}
+
+// A dial that Config.Dial fails returns its error, and keeps nothing.
+func TestDialFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "b")
+		nw := newNetwork()
+		start(t, nw, c.Node("a"), "a", "b")
+		refused := errors.New("refused")
+		rb, err := moq.Start(c.Node("b"), moq.Config{
+			Peers: []string{"a"},
+			Dial: func(context.Context, proc.NodeID, string) (session.Conn, error) {
+				return nil, refused
+			},
+			Relay: relay.Config{Logger: quiet},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, err := moq.Dial(t.Context(), rb, moq.RelayAddr(c.Node("a").ID())); !errors.Is(err, refused) {
+			t.Fatalf("dial: %v, want %v", err, refused)
+		}
+	})
+}
+
+// A dial that a newer incarnation of its node overtakes is closed, and
+// fails, though its node was forgotten before it returned.
+// Guards I08.
+func TestDialOvertakenForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "b")
+		nw := newNetwork()
+		start(t, nw, c.Node("a"), "a", "b")
+		member := func() proc.Member {
+			m := selected("a")
+			m.Incarnation = c.Node("a").ID().Incarnation
+			return m
+		}
+		mem := &members{up: []proc.Member{member()}}
+		gate := make(chan struct{})
+		var conn session.Conn
+		rb, err := moq.Start(c.Node("b"), moq.Config{
+			Membership: mem,
+			Select:     takesSelected,
+			Dial: func(context.Context, proc.NodeID, string) (session.Conn, error) {
+				<-gate
+				conn, _ = memconn.Pair(0)
+				return conn, nil
+			},
+			Relay: relay.Config{Logger: quiet},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		dialed := make(chan error, 1)
+		go func() {
+			_, err := moq.Dial(t.Context(), rb, moq.RelayAddr(c.Node("a").ID()))
+			dialed <- err
+		}()
+		synctest.Wait()
+		c.Kill("a")
+		start(t, nw, c.Restart("a"), "a2", "b")
+		synctest.Wait()
+		mem.emit(member(), false)
+		synctest.Wait()
+		close(gate)
+		if err := next(t, dialed); err == nil {
+			t.Fatal("b dialed the relay of a's incarnation that came back since")
+		}
+		select {
+		case <-conn.Context().Done():
+		default:
+			t.Fatal("the connection to it is open")
+		}
+	})
+}

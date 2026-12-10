@@ -25,6 +25,7 @@ import (
 
 // A node that cannot be reached has its advertisements dropped, and is
 // asked again, less often each time, until it answers.
+// Guards I02.
 func TestUnreachable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "b")
@@ -98,6 +99,7 @@ func TestAbsent(t *testing.T) {
 }
 
 // A moq process ignores what does not come from where it should.
+// Guards I02, I10.
 func TestStrays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, log := logged(t, "a", "b", "c", "d")
@@ -228,6 +230,7 @@ func TestReplaced(t *testing.T) {
 
 // A long Sync, and a long Update, come in parts; a node with no endpoint
 // advertises nothing to the others, and dials them all the same.
+// Guards I08.
 func TestPartsAndNoEndpoint(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		defer moq.SetBudget(40)()
@@ -292,6 +295,7 @@ func TestNoDial(t *testing.T) {
 // If the hello fails, b has a moq process now, and is asked again at once;
 // if it finds an older process than the one that said hello, that one is
 // reached.
+// Guards I03.
 func TestHelloWhileAsking(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -494,6 +498,7 @@ func TestSyncOfAnEndedProcess(t *testing.T) {
 // A courier that cannot send ends, and the node it is to is asked again:
 // here a's Sync is larger than a link takes, as a budget too large lets it
 // be.
+// Guards I03.
 func TestCourierCannotSend(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		defer moq.SetBudget(1 << 20)()
@@ -514,6 +519,7 @@ func TestCourierCannotSend(t *testing.T) {
 
 // A moq process that ends stops its waits: nothing it timed reaches it
 // after.
+// Guards I09.
 func TestEndStopsWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var late atomic.Int32
@@ -631,6 +637,7 @@ func TestLateSyncOverANewerCourier(t *testing.T) {
 // nothing, and the Updates over the newer one still count: here one from a
 // process of c's older than its courier to a, as a courier that c's process
 // replaced would send it.
+// Guards I02.
 func TestSyncOverAnOlderCourier(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "c")

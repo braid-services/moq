@@ -15,6 +15,7 @@ import (
 // Membership says which nodes to ask, Select which of them; a node that
 // leaves the cluster is forgotten, with what it advertised, and a watch
 // that fails or ends is started again.
+// Guards I07.
 func TestMembership(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "b", "c", "d")
@@ -63,6 +64,7 @@ func TestMembership(t *testing.T) {
 // Peers are asked whatever Membership says; a node Select stops taking is
 // asked no more; the end of an incarnation older than the one reported up
 // changes nothing.
+// Guards I07.
 func TestPeersAndMembership(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "b", "c", "d")
@@ -98,6 +100,7 @@ func TestPeersAndMembership(t *testing.T) {
 
 // Membership's news of a newer incarnation of a node drops what the older
 // one advertised, and replaces the courier to it.
+// Guards I03.
 func TestNewerIncarnationReported(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "b")
@@ -156,6 +159,7 @@ func TestForgottenWrites(t *testing.T) {
 // A late write of a listed node's ended process changes nothing, though
 // Membership drops the node before it comes: the node's wait keeps the
 // courier that ended.
+// Guards I02.
 func TestLateWriteAfterUnlist(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, hold := holding(t, "a", "c")
@@ -187,6 +191,7 @@ func TestLateWriteAfterUnlist(t *testing.T) {
 // which pins a, syncs over its next courier, held past its end, and its
 // withdrawal follows, held longer, once Membership drops c and c runs a
 // process that asks no one.
+// Guards I02.
 func TestLateWriteOverANewerCourier(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, hold := holding(t, "a", "c")

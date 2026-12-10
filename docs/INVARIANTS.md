@@ -1,0 +1,256 @@
+# Invariants
+
+What `moq` promises, a section each, as the code keeps it now. Each says
+where the code keeps the promise, the invariants of
+[proc](https://github.com/braid-services/proc/blob/main/docs/INVARIANTS.md)
+it **Builds on**, and which tests fail when it does not: every test named
+under **Guards** failed when the invariant was broken on purpose (the edit
+is under **Broken on purpose**), and says so in the line above its func
+(`// Guards I07.`). **FuzzRelays** names the promises its checker reports
+broken, `"Name: how"`. `scripts/invariants.sh` fails CI when no test
+guards an invariant, a guard names none, two sections share an ID, or a
+section's **Guards** item differs from the tests marked for it.
+
+IDs are stable: an invariant that goes keeps its number retired, and a new
+one takes the next.
+
+The mesh is groups' scope, ported (PLAN.md D8): I01 to I03 and I07 to I10
+are groups' I01 to I03 and I07 to I10, for advertisements in place of
+members, and their bugs are groups' bugs, renamed. What moq adds is a
+fence for a process that ended (I02), the address (I04), the store's
+contract (I05), the stop (I06) and the endpoint (I08).
+
+The breaks were made on 2026-12-10, each put back by `scripts/bugs.sh`,
+which runs `go test -race` over the package with it. A break marked for
+the fuzzer is found by FuzzRelays too: its time, its build included, is a
+run of `scripts/bugs.sh fuzz`, which replays the corpus in `testdata` and
+then fuzzes from it, each bug alone. The fuzzer's runs are random: a time
+is one run's.
+
+- [I01](#i01-every-nodes-copy-is-the-union-of-what-the-relays-it-reaches-advertise): Every node's copy is the union of what the relays it reaches advertise
+- [I02](#i02-a-nodes-advertisements-are-what-its-running-moq-process-said-last): A node's advertisements are what its running moq process said last
+- [I03](#i03-a-node-lost-is-dropped-and-asked-again): A node lost is dropped, and asked again
+- [I04](#i04-a-node-advertises-for-itself-only): A node advertises for itself only
+- [I05](#i05-a-watch-gets-the-copy-then-each-change-until-it-ends): A watch gets the copy, then each change, until it ends
+- [I06](#i06-a-relay-that-stops-withdraws-first): A relay that stops withdraws first
+- [I07](#i07-peers-and-membership-say-which-nodes-are-asked): Peers and Membership say which nodes are asked
+- [I08](#i08-a-relay-is-dialed-at-the-endpoint-its-own-incarnation-gave): A relay is dialed at the endpoint its own incarnation gave
+- [I09](#i09-nothing-a-moq-process-timed-reaches-it-after-it-ends): Nothing a moq process timed reaches it after it ends
+- [I10](#i10-a-retry-counts-only-for-a-wait-the-process-has): A Retry counts only for a wait the process has
+- [I11](#i11-the-inspect-map-names-each-peers-state): The inspect map names each peer's state
+
+## I01 Every node's copy is the union of what the relays it reaches advertise
+
+Once the cluster is whole and quiet, each node's store finds, for each
+track and namespace, the relays that advertise it among the nodes whose
+moq process it reaches, its own included, and no others: each until the
+relay unpublishes it or withdraws.
+
+- **Enforced by:** the store records each change of the node's own
+  relay and wakes the moq process (`changed`, `listen`), which sends it
+  as an Update to each peer reached (`flush`). A moq process sends its own
+  advertisements over its courier to each node whose process the courier
+  found, as a Sync in parts (`sync`), and again when that node's courier
+  says hello (`hello`). A peer's advertisements are its last Sync and the
+  Updates since (`synced`, `updated`), and `apply` puts the difference in
+  the copy, an older incarnation's address included. `syncs` and
+  `updates` cut them into parts that any link takes
+- **Builds on:** proc's I01 (per-sender order), I21 (a monitor fires once,
+  when it is due)
+- **Guards:** FuzzRelays, TestCodecRefuses, TestForgottenPeerKeepsConns, TestListenLate, TestPartsFitALink
+- **FuzzRelays:** Copy, Peers
+- **Broken on purpose:** `updatesUntold` (a node's changes are not told to its peers): TestPartsFitALink, and 18 others; FuzzRelays (Copy, 3 s). `syncOnce` (a hello from a process already reached sends no Sync: a peer that lost this node's advertisements gets none again): TestForgottenPeerKeepsConns, and 8 others; FuzzRelays (Peers, 2 s). `emptyNoSync` (a node that advertises nothing sends no Sync): TestForgottenPeerKeepsConns, and 41 others; FuzzRelays (Peers, 2 s). `syncPartsAlone` (each part of a Sync is taken as the whole of it): TestPartsFitALink, and 2 others. `oneBigPart` (a Sync or an Update goes in one part, however large): TestPartsFitALink, and 1 other. `tooLargeKept` (a track too large to send keeps the version peers hold): TestCodecRefuses. `changeUntold` (a change does not wake the moq process): TestPartsFitALink, and 18 others; FuzzRelays (Copy, 2 s). `listenLate` (changes made before the moq process ran wait for the next): TestListenLate.
+
+## I02 A node's advertisements are what its running moq process said last
+
+A node's part of the copy is what its moq process sent last over the
+courier that brings it: its last Sync, whole, and the Updates after it. A
+Sync of an older incarnation than the node is known to have, or over an
+older courier than the last Sync came over, a part of a Sync without its
+first or over another courier than its first's, and an Update before a
+Sync or over another courier than the Sync's, change nothing. Once a moq
+process of a node is seen to end, a Sync it sent changes nothing, and a
+write over the courier its last Sync came over, or an older one, does not
+have the node asked again. So a moq process that ended, even of the
+incarnation its successor runs in, does not speak for it.
+
+- **Enforced by:** `synced` takes a Sync's first part only over a courier
+  no older than `peer.via` and `peer.incomingVia`, its other parts only
+  over `incomingVia`, and drops one of an older incarnation (`saw`) or of
+  a process `gone` says ended; `updated` takes an Update only over `via`,
+  once a Sync counted. `lost` records a process that ended, not one cut
+  off, in `wait.gone` and `wait.goneVia`, which `wrote` heeds. `newer`
+  orders couriers by incarnation, then id
+- **Builds on:** proc's I01 (per-sender order), I09 (an older incarnation
+  is fenced for good); and a node's process ids growing in spawn order,
+  which proc's `Node` keeps and no proc invariant states yet
+- **Guards:** FuzzRelays, TestLateWriteAfterUnlist, TestLateWriteOverANewerCourier, TestOlderIncarnation, TestRestart, TestStrays, TestSyncOverAnOlderCourier, TestSyncPartsOverOneCourier, TestUnreachable, TestWaitsDropped
+- **FuzzRelays:** Copy, Peers
+- **Broken on purpose:** `updateOfEndedProcess` (an Update counts over any courier of the incarnation whose Sync counted: a process that ended, of the same incarnation, is heeded): TestStrays; FuzzRelays (Copy, 69 s). `syncOverOlderCourier` (a Sync counts over a courier older than the one the last came over): TestSyncOverAnOlderCourier; FuzzRelays (Copy, 10 s). `olderFirstMidSync` (a Sync's first part over a courier older than one whose Sync is under way starts it again): TestSyncPartsOverOneCourier. `partOverAnotherCourier` (a part of a Sync counts over another courier than its first's): TestSyncPartsOverOneCourier. `olderSync` (a Sync of an older incarnation replaces a newer one's advertisements): TestOlderIncarnation, and 1 other. `idFirst` (couriers are ordered by id, then incarnation: a restarted node's first courier is older than its last incarnation's): TestRestart. `partWithoutStart` (a part of a Sync counts without its first): TestStrays, and 1 other. `endedUnrecorded` (a process seen to end is not recorded: its late Sync counts): TestLateWriteOverANewerCourier, and 2 others. `goneViaUnraised` (a late Sync of an ended process does not fence its courier's next): TestLateWriteOverANewerCourier. `goneViaUnset` (the courier an ended process's last Sync came over is not recorded): TestLateWriteAfterUnlist, and 1 other. `lateWriteHeeded` (a late write of an ended process has its node asked again): TestLateWriteAfterUnlist, TestLateWriteOverANewerCourier, and 1 other. `writesFenced` (once a process is seen to end, no write has its node asked again): TestWaitsDropped, and 5 others. `cutTakenForEnd` (a courier that could not send is taken for its process's end): TestUnreachable, and 1 other.
+
+## I03 A node lost is dropped, and asked again
+
+A node whose moq process cannot be reached, runs no moq process, refuses
+the Hello, or ends, has its advertisements dropped, and is `unreachable`
+(the first) or `absent` (the others); so does one whose newer incarnation
+says hello, before its Sync comes. A node this one asks is asked again
+`Config.Retry` later, twice as late with each loss in a row up to 32 times
+as late, or at once when it says hello, unless the hello names a process
+of an older incarnation than the node is known to have. The count starts
+over when a courier reaches the node's process and outlasts the wait
+before it, when the node is asked again after 32 times `Retry` unasked,
+or when an incarnation newer than one known is learned. A node that only
+asked this one is forgotten when its process ends, or after five tries in
+vain, and asked again when it writes: at once, or once its wait is over.
+
+- **Enforced by:** a courier ends with a `Lost` when its Hello fails, the
+  process it watches goes, or a send fails (`courier`); `lost` drops the
+  peer's advertisements and starts its wait; `hello` drops the
+  advertisements of an older incarnation than its sender's, and reaches a
+  node at once, or keeps its process in `peer.hailed` while the courier
+  asks; `member` drops the advertisements of an older incarnation;
+  `outlasted` starts the count over; `reach` starts the count of a wait
+  that is `over` over, and `saw` that of a newer incarnation; `release`
+  keeps the node's incarnation in its wait, and `forget` when it was last
+  asked, and `add` starts a new peer at it; `prune` drops old waits;
+  `Start` bounds `Retry`
+- **Builds on:** proc's I21 (a monitor fires once, when it is due), I36
+  (an unanswered call fails with the sentinel)
+- **Guards:** FuzzRelays, TestAskerLostAndRevived, TestCourierCannotSend, TestFirstFoundKeepsCount, TestForgottenCourierOutlastsWait, TestForgottenWaitOutlastsOtherLosses, TestFutureHello, TestGoneOlderHello, TestGoneWaitDropped, TestHelloEndsWait, TestHelloWhileAsking, TestHungCourierForgotten, TestHungCourierReplaced, TestLongestRetry, TestLostBeforeSync, TestLostOfAnOlderProcess, TestNewerHelloDropsOlder, TestNewerIncarnationReported, TestReplacedCourierOutlastsWait, TestRevivedOlderHello, TestWaitDroppedOnLoss, TestWaitsDropped
+- **FuzzRelays:** Copy, Peers
+- **Broken on purpose:** `keptOnLost` (a lost node's advertisements stay): TestAskerLostAndRevived, and 8 others; FuzzRelays (Copy, 11 s). `helloDropped` (a hello while the courier asks is forgotten, so the node waits out its Retry): TestHelloWhileAsking. `noBackoff` (a node lost again waits no longer than the first time): TestAskerLostAndRevived, TestFirstFoundKeepsCount, TestHungCourierForgotten, and 3 others. `cutIsAbsent` (a node that cannot be reached is absent, not unreachable): TestAskerLostAndRevived, TestCourierCannotSend, TestHungCourierForgotten, TestHungCourierReplaced, TestRevivedOlderHello, and 7 others. `timeoutIsAbsent` (a Hello that times out is taken for a moq process that is not there): TestHungCourierForgotten, TestHungCourierReplaced, TestRevivedOlderHello, and 2 others. `refusedIsCut` (a hello to no moq process, or refused, is taken for a node that cannot be reached): TestForgottenCourierOutlastsWait, TestForgottenWaitOutlastsOtherLosses, TestLongestRetry, TestReplacedCourierOutlastsWait, TestWaitsDropped, and 12 others. `askerKept` (a node that asked this one, and cannot be reached for long, is kept): TestAskerLostAndRevived. `courierGoesOn` (a courier that cannot send goes on): TestCourierCannotSend. `forgottenEarly` (a node that only asked this one is forgotten after five tries in vain): TestAskerLostAndRevived. `staleCourierHeard` (a Found or a Lost from a courier that is no longer the node's counts): TestHungCourierReplaced, and 2 others. `writesIgnored` (a node with no courier that writes is not asked again): TestForgottenWaitOutlastsOtherLosses, TestRevivedOlderHello, TestWaitsDropped, and 4 others. `noProcessHelloIgnored` (a hello that names no process of the node's is taken for an older one's): TestHelloEndsWait. `newerProcessFollowed` (a courier that watched another process than the last Sync's, a newer one or one before any Sync, which ended, is followed at once, its advertisements kept): TestLostBeforeSync, and 2 others. `olderProcessDropped` (a courier that watched an older process than the last Sync's is a loss): TestLostOfAnOlderProcess. `newsKeepsAds` (membership's news of a newer incarnation keeps the older's advertisements): TestNewerIncarnationReported, and 1 other. `helloKeepsAds` (a newer incarnation's hello keeps the older's advertisements until its Sync comes): TestNewerHelloDropsOlder, and 1 other; FuzzRelays (Copy, 52 s). `ownWaitPruned` (the wait of a node whose courier ran long is dropped as over for long): TestHungCourierForgotten, and 1 other. `othersWaitsPruned` (waits over for long are dropped while a courier to their node waits on its Hello): TestHungCourierForgotten, and 1 other. `forgottenIncIgnored` (a hello from an older incarnation of a forgotten node asks it at once): TestGoneOlderHello, and 1 other. `retryUnbounded` (a Retry too long to take 32 times overflows): TestLongestRetry. `runningWaitsPruned` (a forgotten node's wait is dropped while it still runs, when another node is lost): TestForgottenWaitOutlastsOtherLosses. `forgetKeepsTime` (a node forgotten while a courier to it runs was asked when its last wait was over): TestHungCourierForgotten. `forgetKeepsInc` (a node forgotten keeps no incarnation unless it was lost): TestGoneOlderHello. `lostUnpruned` (a forgotten node's wait is not dropped when another node is lost): TestWaitDroppedOnLoss, and 1 other. `forgetUnpruned` (a forgotten node's wait is not dropped when another node is forgotten): TestGoneWaitDropped. `unseeded` (a new peer knows no incarnation of its node's): TestRevivedOlderHello. `futureProcessTaken` (a hello may name a process of a newer incarnation than its sender's): TestFutureHello. `newerKeepsCount` (a newer incarnation keeps the older's count of losses): TestHungCourierReplaced, and 2 others. `firstFoundResets` (the first incarnation found starts the count over): TestFirstFoundKeepsCount. `askResets` (a node asked during its wait starts its count over): TestHungCourierForgotten, and 1 other. `oldWaitKept` (a node asked again long after its wait keeps its count): TestWaitsDropped. `replaceKeepsCount` (a courier that another follows at once keeps the count of losses, however long it lasted): TestReplacedCourierOutlastsWait. `forgetKeepsCount` (a courier whose node is forgotten keeps the count of losses, however long it lasted): TestForgottenCourierOutlastsWait.
+
+## I04 A node advertises for itself only
+
+The store takes from its own relay only advertisements of the node's
+`RelayAddr`, its name and incarnation, and refuses any other. What a peer
+sends is the peer's: its address is the node and incarnation of the
+courier it came over, whatever the message says.
+
+- **Enforced by:** `PublishTrack`, `UnpublishTrack`, `PublishNamespace`,
+  `UnpublishNamespace` and `Withdraw` refuse another address
+  (`errForeign`); `synced` and `updated` make the address from `from`,
+  the courier's PID
+- **Builds on:** proc's I05 (a message's sender is the process that sent
+  it)
+- **Guards:** TestAddressFromTheLink, TestStoreRefuses
+- **Broken on purpose:** `foreignAddr` (the store takes a track of another relay's address): TestStoreRefuses. `addrFromMessage` (a Sync's advertisements take their address from the process it names, not from the link): TestAddressFromTheLink.
+
+## I05 A watch gets the copy, then each change, until it ends
+
+A watch of tracks or of namespaces gets every entry of the copy, then
+`OpSnapshotDone`, then each change after, with no gap and none twice. A
+watcher that falls behind has its channel closed rather than miss an
+event, as moq-go's `DiscoveryStore` contract asks; so does every watch
+when the relay stops.
+
+- **Enforced by:** the copy is moq-go's `MemoryStore`, whose watches keep
+  the contract; `stop` closes the store once the relay has stopped
+- **Builds on:** nothing of proc's
+- **Guards:** FuzzRelays, TestStoreContract
+- **FuzzRelays:** Watched, WatchEnd
+- **Broken on purpose:** `watchGap` (an event published as a watch starts is lost: the watch follows the copy a moment after its snapshot): TestStoreContract, and 1 other; FuzzRelays (Watched, 3 s). `slowWatcherDrops` (a watcher that falls behind loses an event and stays open): TestStoreContract. `watchesOutliveRelay` (a relay that stops leaves its store's watches open): FuzzRelays; FuzzRelays (WatchEnd, 2 s).
+
+## I06 A relay that stops withdraws first
+
+A relay whose process is asked to exit, or whose node stops, withdraws its
+advertisements, hands the withdrawal to its couriers, and only then stops
+the relay: GOAWAY, then `GoawayTimeout`. After `Withdraw` the store takes
+no advertisement of its relay.
+
+- **Enforced by:** `stop` withdraws and flushes before `relay.Stop`;
+  `Withdraw` withdraws the store's copy, whose `Publish*` methods then
+  refuse this relay's advertisements
+- **Builds on:** proc's I22 (a node that stops ends its processes before
+  its links)
+- **Guards:** TestExitWithdraws, TestStoreRefuses
+- **Broken on purpose:** `publishAfterWithdraw` (Withdraw neither ends this relay's advertisements nor refuses new ones): TestStoreRefuses, and 1 other. `withdrawUnsent` (a relay that stops leaves its withdrawal to the peers' loss of its process): TestExitWithdraws. `withdrawLate` (a relay that stops sends GOAWAY before its withdrawal): TestExitWithdraws.
+
+## I07 Peers and Membership say which nodes are asked
+
+Every node `Peers` names is asked, whatever `Membership` says. A node
+`Membership` reports up that `Select` takes is asked; one it reports gone,
+that `Select` no longer takes, or that a new watch's list leaves out, is
+asked no more unless `Peers` names it, and is answered while it asks. A
+report of an incarnation older than one the node is known to have changes
+nothing, as does one naming no node; one `Select` does not take tells
+nothing of its incarnation; `Start` refuses a `Peers` entry naming none.
+Of a node `Select` takes, one of that incarnation leaves a node that waits
+to be asked again waiting, and one of a newer incarnation than one it is
+known to have, by a report `Select` takes, a hello, the process a courier
+finds or a Sync, has it asked at once, its count of losses started over,
+by a new courier if one runs; no other report replaces a courier. A watch
+that fails or ends starts again `Config.Retry` later.
+
+- **Enforced by:** `member`, `listing`, `unlist`, `forget` and `replace`;
+  `hello` records the incarnation it tells of; `Start` checks `Peers`;
+  `down` starts the wait to watch again when the watch ends
+- **Builds on:** nothing of proc's beyond its `Membership` interface
+- **Guards:** FuzzRelays, TestHelloTellsIncarnation, TestHungCourierReplaced, TestLostBeforeSync, TestMembership, TestMembershipWhileWaiting, TestNamelessMember, TestPeersAndMembership, TestStartRefuses, TestUnselectedNewerReport
+- **FuzzRelays:** Copy, Peers
+- **Broken on purpose:** `keptAfterGone` (a node Membership reports gone keeps its advertisements): TestMembership, and 1 other; FuzzRelays (Copy, 2 s). `pinnedForgotten` (a node Peers names is forgotten when Membership says it is gone): TestPeersAndMembership, and 1 other. `listsAdd` (a new membership watch's list adds to the last): TestMembership. `sameIncNow` (Membership reporting the incarnation a node is known to have ends its wait): TestMembershipWhileWaiting. `firstReportUnrecorded` (the first report of a node records no incarnation): TestHungCourierReplaced, TestMembershipWhileWaiting, and 1 other. `foundUnseen` (the incarnation a courier finds is not taken as the node's): TestLostBeforeSync. `newsKeepsCourier` (membership's news of a newer incarnation leaves a courier to an older one running): TestHungCourierReplaced, and 2 others. `anyNewsReplaces` (any report of a node Select takes replaces a courier that runs to it): TestHelloTellsIncarnation, and 1 other. `writeEndsWait` (a node that waits is asked at once when Membership reports it up, or it writes): TestMembershipWhileWaiting, and 2 others. `helloUnrecorded` (a hello records no incarnation): TestHelloTellsIncarnation, and 1 other. `unselectedRecorded` (a report Select does not take records its incarnation): TestUnselectedNewerReport. `namelessAsked` (membership's news of a member with no name has it asked): TestNamelessMember. `emptyPeerStarts` (a relay starts with an empty name in Peers): TestStartRefuses.
+
+## I08 A relay is dialed at the endpoint its own incarnation gave
+
+A relay's address names its node's incarnation, and the `Dialer` dials it
+at the endpoint of that incarnation's last Sync, and no other: not an
+older incarnation's, and not that of a newer incarnation under the older
+one's address. A Sync with no endpoint, and the Updates after it, put
+nothing in the copy, since no relay could dial what they advertise. A
+connection dialed to an incarnation's relay is closed once a newer
+incarnation of its node is known, and one dialed after is not kept; a
+connection to another node's relay stays. So a
+track published at one node reaches a subscriber at another once the
+cluster is quiet, though a node came back at a new endpoint, or crashed
+while another node's relay took the track from it.
+
+- **Enforced by:** `relayAddr`; `synced` keeps a Sync's endpoint with the
+  courier it came over (`peer.endpoint`, `peer.viaOf`) and takes no
+  advertisement with none; `updated` likewise; `dial` checks the
+  incarnation before `Config.Dial`, and after it against `mesh.incs`, the
+  newest incarnation of each node known, which outlives its peer; `saw`
+  records one newer than any known there and calls `hangUp`, which closes
+  the connections dialed to that node
+- **Builds on:** proc's I09 (an older incarnation is fenced for good)
+- **Guards:** FuzzRelays, TestCrashedPeerSameTrack, TestDialOvertakenForgotten, TestPartsAndNoEndpoint, TestRelayRestartBeforeLoss, TestUndialedAds
+- **FuzzRelays:** Delivered
+- **Broken on purpose:** `staleEndpoint` (a peer whose relay restarted is dialed at its old endpoint): TestRelayRestartBeforeLoss; FuzzRelays (Delivered, 9 s). `dialAnyIncarnation` (a relay of any incarnation of a node is dialed at the endpoint its newest gave): TestPartsAndNoEndpoint. `addrNoIncarnation` (a relay's address leaves its incarnation out: moq-go keeps a crashed incarnation's session for the next. Not one the fuzzer finds: the hang-up closes that session anyway): TestPartsAndNoEndpoint. `oldConnsKept` (the connections to a node's older incarnation stay open once a newer one is seen: a crashed host's, silent, keep their subscriptions until QUIC's idle timeout, and take new subscribers to them. Not one the fuzzer has found): TestCrashedPeerSameTrack. `lateDialKept` (a connection dialed to an older incarnation than one seen since it began is kept): TestDialOvertakenForgotten, and 1 other. `forgottenDialKept` (a dial overtaken while its node was forgotten is kept: the peer, which went with it, held the newer incarnation): TestDialOvertakenForgotten. `undialedAdsTaken` (a Sync with no endpoint has its advertisements taken): TestUndialedAds. `updateOfUndialed` (an Update of a relay with no endpoint counts): TestUndialedAds.
+
+## I09 Nothing a moq process timed reaches it after it ends
+
+A moq process that ends stops every wait it started: before asking a node
+again, and before watching `Membership` again.
+
+- **Enforced by:** `stop` stops `mesh.waits` and `mesh.rewatch`
+- **Builds on:** nothing of proc's
+- **Guards:** TestEndStopsWaits
+- **Broken on purpose:** `waitsOutlive` (a moq process that ends leaves its waits running): TestEndStopsWaits. `rewatchOutlives` (a moq process that ends leaves the wait to watch again running): TestEndStopsWaits.
+
+## I10 A Retry counts only for a wait the process has
+
+Anything on a node may send as the node. A `Retry` counts only from the
+node's PID, naming a node the moq process waits on with that wait's
+sequence, or naming none while the membership watch waits to start again;
+any other changes nothing.
+
+- **Enforced by:** `handle` takes a `Retry` only from `Node.PID`; `retry`
+  checks the wait's timer and its sequence, which no other wait of the
+  process has, or `mesh.rewatch`
+- **Builds on:** nothing of proc's
+- **Guards:** TestStaleRetry, TestStrays
+- **Broken on purpose:** `anySeq` (a Retry with another sequence than its wait's ends the wait): TestStaleRetry, TestStrays. `anyRewatch` (a Retry with no node starts the membership watch, whether it waits to or not): TestStrays, and 1 other. `perWaitSeq` (a wait's sequence is counted per wait: one made again repeats it): TestStaleRetry. `oneSeq` (every wait has the same sequence): TestStrays.
+
+## I11 The inspect map names each peer's state
+
+The moq process's inspect map, which `Node.Inspect` and the Inspector's
+`GetProcess` return, holds the relay's endpoint, its open sessions and
+subscriptions, the tracks and namespaces this node advertises, the count
+of peers, the count in each state under `peers <state>`, and each peer's
+state under `peer <node>`: `syncing`, `synced`, `absent` or
+`unreachable`.
+
+- **Enforced by:** `mesh.inspect`, run on the moq process's goroutine;
+  `counts.wrap` counts sessions and subscriptions
+- **Builds on:** proc's I41 (the map Inspect returns is the caller's)
+- **Guards:** TestInspect
+- **Broken on purpose:** `inspectNoPeers` (the inspect map names no peer): TestInspect, and 71 others. `uncounted` (the relay's sessions and subscriptions are not counted): TestInspect, and 2 others.
