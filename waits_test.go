@@ -131,7 +131,6 @@ func waitDropped(t *testing.T, end func(t *testing.T, c *proctest.Cluster, mem *
 // answered, is forgotten as its moq process ends at 0.5s, to wait until
 // 1.5s; d, which runs no moq process, is lost again at 1s; b writes at
 // 1.1s, and is asked once its wait is over.
-// Guards I03.
 func TestForgottenWaitOutlastsOtherLosses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "b", "d")

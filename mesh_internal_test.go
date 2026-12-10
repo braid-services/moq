@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
+	"github.com/floatdrop/moq-go/pkg/moqt/wire"
 	"github.com/floatdrop/moq-go/pkg/relay/discovery"
 
 	"braid.services/proc"
@@ -53,6 +54,65 @@ func TestApplyChanged(t *testing.T) {
 		if err != nil || len(got) != 1 || string(got[0].Properties) != string(info.Properties) || !got[0].PublishedAt.Equal(info.PublishedAt) {
 			t.Fatalf("the copy holds %v, %v; want %v", got, err, info)
 		}
+	}
+	old = newAds()
+	for _, at := range []int64{1, 2} {
+		info := discovery.NamespaceInfo{Prefix: wire.Namespace("video"), RelayAddr: "a#1", PublishedAt: time.Unix(at, 0)}
+		now := newAds()
+		now.spaces[namespaceKey(info.Prefix)] = info
+		s.apply(old, now)
+		old = now
+		got, err := s.st.copy.FindNamespace(t.Context(), info.Prefix)
+		if err != nil || len(got) != 1 || !got[0].PublishedAt.Equal(info.PublishedAt) {
+			t.Fatalf("the copy holds %v, %v; want %v", got, err, info)
+		}
+	}
+}
+
+// A peer's advertisements that move to another relay, a newer incarnation's,
+// leave the older's address: the same key at two relays is two entries.
+// Guards I03.
+func TestApplyMoved(t *testing.T) {
+	s := &mesh{st: newStore("c")}
+	ctx := t.Context()
+	old, now := newAds(), newAds()
+	for _, a := range []struct {
+		ads  *ads
+		addr string
+	}{{old, "a#1"}, {now, "a#2"}} {
+		cam := trackOf(a.addr, "cam1", "video")
+		a.ads.tracks[cam.Key] = cam
+		space := discovery.NamespaceInfo{Prefix: wire.Namespace("video"), RelayAddr: a.addr}
+		a.ads.spaces[namespaceKey(space.Prefix)] = space
+	}
+	s.apply(newAds(), old)
+	s.apply(old, now)
+	cam := trackOf("a#2", "cam1", "video")
+	tracks, _ := s.st.copy.FindTrack(ctx, cam.Key)
+	spaces, _ := s.st.copy.FindNamespace(ctx, wire.Namespace("video"))
+	if len(tracks) != 1 || tracks[0].RelayAddr != "a#2" || len(spaces) != 1 || spaces[0].RelayAddr != "a#2" {
+		t.Fatalf("the copy holds %v and %v, want each at a#2 alone", tracks, spaces)
+	}
+}
+
+// A Sync that names no process, of no moq process's, is not taken for one
+// seen to end, which would fence the process that sent it.
+// Guards I02.
+func TestUnnamedNotGone(t *testing.T) {
+	s := &mesh{waits: map[string]*wait{"b": {}}}
+	if s.gone("b", proc.PID{}) {
+		t.Fatal("a process unnamed is taken for one seen to end")
+	}
+}
+
+// A forgotten node's newest incarnation goes with its wait.
+// Guards I03.
+func TestPruneDropsIncarnation(t *testing.T) {
+	s := &mesh{cfg: Config{Retry: time.Second}, peers: map[string]*peer{}, incs: map[string]uint64{"b": 2, "c": 3},
+		waits: map[string]*wait{"b": {until: time.Now().Add(-time.Hour)}, "c": {until: time.Now()}}}
+	s.prune()
+	if _, ok := s.incs["b"]; ok || s.incs["c"] != 3 {
+		t.Fatalf("incs = %v, want c's alone", s.incs)
 	}
 }
 

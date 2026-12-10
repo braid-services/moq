@@ -139,8 +139,25 @@ mesh=mesh.go
 store=store.go
 codec=codec.go
 moq=moq.go
-# moq's copy is moq-go's MemoryStore: its bugs are put back where it is.
-memory=$(cd "$tree" && go list -m -f '{{.Dir}}' github.com/floatdrop/moq-go)/pkg/relay/discovery/memory.go
+# moq's copy is moq-go's MemoryStore: its bugs are put back where it is. Go
+# refuses an overlay in the module cache, so a moq-go from there is copied
+# out, and the build pointed at the copy by a go.mod of its own.
+moqgo=$(cd "$tree" && go list -m -f '{{.Dir}}' github.com/floatdrop/moq-go)
+if [ "$mode" != list ] && [[ $moqgo == "$(go env GOMODCACHE)"/* ]]; then
+  case $(cd "$tree" && go env GOWORK) in
+  "" | off) ;;
+  *)
+    echo "the go.work names no moq-go checkout, and Go takes no go.mod of the script's beside it: name one, or set GOWORK=off" >&2
+    exit 2
+    ;;
+  esac
+  cp -R "$moqgo" "$tmp/moq-go" && chmod -R u+w "$tmp/moq-go"
+  cp "$tree/go.mod" "$tmp/moq.mod" && cp "$tree/go.sum" "$tmp/moq.sum"
+  go mod edit -replace "github.com/floatdrop/moq-go=$tmp/moq-go" "$tmp/moq.mod"
+  export GOFLAGS="${GOFLAGS:+$GOFLAGS }-modfile=$tmp/moq.mod"
+  moqgo=$tmp/moq-go
+fi
+memory=$moqgo/pkg/relay/discovery/memory.go
 
 # I01
 # A node's changes are not told to its peers.
@@ -187,6 +204,9 @@ bug goneViaUnraised - $mesh 's/\t\tw := s\.waits\[node\]\n\t\tw\.goneVia = newes
 bug goneViaUnset - $mesh 's/\t\tif !newer\(pr\.viaOf, process\) \{\n\t\t\tw\.goneVia = newest\(w\.goneVia, pr\.via\)\n\t\t\}\n//'
 # A late write of an ended process has its node asked again.
 bug lateWriteHeeded - $mesh 's/w == nil \|\| newer\(from, w\.goneVia\)/w == nil || true/'
+# A Sync that names no process, from a node that waits, is taken for one of
+# a process seen to end, and fences the process that sent it.
+bug unnamedGone - $mesh 's/return w != nil && !w\.gone\.IsZero\(\) && !newer\(process, w\.gone\)/return w != nil \&\& !newer(process, w.gone)/'
 # Once a process is seen to end, no write has its node asked again.
 bug writesFenced - $mesh 's/ \|\| newer\(from, w\.goneVia\) \{/ || false {/'
 # A courier that could not send is taken for its process's end.
@@ -228,21 +248,30 @@ bug olderProcessDropped - $mesh 's/(\t\t\/\/ It watched an older process than th
 # Membership's news of a newer incarnation keeps the older's
 # advertisements.
 bug newsKeepsAds - $mesh 's/\t\t\ts\.dropPeer\(pr\)\n\t\t\ts\.replace\(node, pr\)/\t\t\ts.replace(node, pr)/'
+# A Sync of a newer incarnation, over the older's advertisements, keeps the
+# older's tracks it also advertises, at the older's address.
+bug movedTrackKept - $mesh 's/if info, ok := now\.tracks\[k\]; !ok \|\| info\.RelayAddr != was\.RelayAddr \{/if _, ok := now.tracks[k]; !ok {/'
+# A Sync of a newer incarnation, over the older's advertisements, keeps the
+# older's namespaces it also advertises, at the older's address.
+bug movedSpaceKept - $mesh 's/if info, ok := now\.spaces\[k\]; !ok \|\| info\.RelayAddr != was\.RelayAddr \{/if _, ok := now.spaces[k]; !ok {/'
 # A newer incarnation's hello keeps the older's advertisements until its
 # Sync comes.
 bug helloKeepsAds Copy $mesh 's/\tif pr != nil \&\& pr\.ads != nil \&\& from\.Incarnation > pr\.relay\.Incarnation \{\n\t\ts\.dropPeer\(pr\)[^\n]*\n\t\}\n//'
 # The wait of a node whose courier ran long is dropped as over for long.
-bug ownWaitPruned - $mesh 's/return s\.peers\[n\] == nil && s\.over\(w\)/return s.over(w)/'
+bug ownWaitPruned - $mesh 's/if s\.peers\[n\] != nil \|\| !s\.over\(w\) \{/if !s.over(w) {/'
+# A forgotten node's newest incarnation known stays once its wait goes:
+# one for each node name ever seen.
+bug incsKept - $mesh 's/\t\ts\.locked\(func\(\) \{ delete\(s\.incs, n\) \}\)\n//'
 # Waits over for long are dropped while a courier to their node waits on
 # its Hello.
-bug othersWaitsPruned - $mesh 's/return s\.peers\[n\] == nil && s\.over\(w\)/return (s.peers[n] == nil || !s.peers[n].courier.IsZero()) \&\& s.over(w)/'
+bug othersWaitsPruned - $mesh 's/if s\.peers\[n\] != nil \|\| !s\.over\(w\) \{/if (s.peers[n] != nil \&\& s.peers[n].courier.IsZero()) || !s.over(w) {/'
 # A hello from an older incarnation of a forgotten node asks it at once.
 bug forgottenIncIgnored - $mesh 's/if from\.Incarnation != 0 && from\.Incarnation < s\.known\(node, pr\) \{/if pr != nil \&\& from.Incarnation != 0 \&\& from.Incarnation < pr.incarnation {/'
 # A Retry too long to take 32 times overflows.
 bug retryUnbounded - $moq 's/\tcfg\.Retry = min\(cfg\.Retry, time\.Duration\(math\.MaxInt64\)>>maxBackoff\)\n/\t_ = math.MaxInt64\n/'
 # A forgotten node's wait is dropped while it still runs, when another
 # node is lost.
-bug runningWaitsPruned - $mesh 's/return s\.peers\[n\] == nil && s\.over\(w\)/return s.peers[n] == nil/'
+bug runningWaitsPruned - $mesh 's/if s\.peers\[n\] != nil \|\| !s\.over\(w\) \{/if s.peers[n] != nil {/'
 # A node forgotten while a courier to it runs was asked when its last wait
 # was over.
 bug forgetKeepsTime - $mesh 's/\t\tw\.until = time\.Now\(\) \/\/ asked until now\n/\t\t_ = w\n/'
@@ -340,7 +369,10 @@ bug addrNoIncarnation - $mesh 's/func relayAddr\(id proc\.NodeID\) string \{ ret
 # The connections to a node's older incarnation stay open once a newer one
 # is seen: a crashed host's, silent, keep their subscriptions until QUIC's
 # idle timeout, and take new subscribers to them. Not one the fuzzer has found.
-bug oldConnsKept - $mesh 's/\t+s\.hangUp\(node\)\n//'
+bug oldConnsKept - $mesh 's/\t+s\.hangUp\(node, inc\)\n//'
+# The connections to the incarnation a node forgotten comes back as are
+# closed with those to older ones.
+bug sameIncHungUp - $mesh 's/if d\.node == node && d\.inc < inc \{/if d.node == node {/'
 # A connection dialed to an older incarnation than one seen since it began
 # is kept.
 bug lateDialKept - $mesh 's/if s\.incs\[node\] <= id\.Incarnation \{/if true {/'

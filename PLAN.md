@@ -45,7 +45,7 @@ three-node `proctest` cluster passes each of Phase 1's checks below. Q2,
 Q3, Q6 and Q7 are settled, as D18, D14, D15 and D17.
 
 Phase 2, as of 2026-12-10: FuzzRelays and its corpus, `scripts/bugs.sh`
-with 91 bugs, each caught by a test and the 12 marked for it by the
+with 96 bugs, each caught by a test and the 12 marked for it by the
 fuzzer, `docs/INVARIANTS.md` (I01 to I11) and `scripts/invariants.sh`,
 and both mutation passes, with each survivor explained
 (`testdata/mutation/equivalent.txt`, `//nomutant`). Q4 and Q5 are settled,
@@ -53,11 +53,14 @@ as D19 and D20. Porting groups' tests found one bug, fixed: a newer
 incarnation's hello left the older's advertisements until its Sync came.
 Two more were found and fixed: connections to a crashed incarnation's
 relay kept its subscriptions, and a dial a newer incarnation overtook was
-kept. The fuzzer also found what moq-go does not do (Q11, and
-`relay.Stop` waiting for a `SETUP` that never comes), which `CHANGES.md`
-lists as known issues. moq-go's `discoverytest` (Q4, D19) and the fix of a `memconn`
-leak the fuzzer found are on `draft-22`, at 0558243. What is left of
-Phase 2 is a night of the fuzzer clean in CI.
+kept. Review found three: a courier that reached a newer incarnation
+before its hello left the older's advertisements in the copy, the newest
+incarnation known of each node ever seen piled up, and a Sync naming no
+process fenced its sender. The fuzzer also found what moq-go does not do
+(Q11, and `relay.Stop` waiting for a `SETUP` that never comes), which
+`CHANGES.md` lists as known issues. moq-go's `discoverytest` (Q4, D19)
+and the fix of a `memconn` leak the fuzzer found are on `draft-22`, at
+0558243. What is left of Phase 2 is a night of the fuzzer clean in CI.
 
 Phase 3 is done: the README, the package doc and its example, and
 `docs/DESIGN.md`; the site's page is on its branch `moq-module`.

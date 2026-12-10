@@ -442,7 +442,7 @@ func TestCrashedPeerOthersKept(t *testing.T) {
 // keeps the connections to its relay: no newer incarnation of it runs.
 // Here a's subscriber takes b's track throughout, and c's loss drops b's
 // wait.
-// Guards I01.
+// Guards I01, I08.
 func TestForgottenPeerKeepsConns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := proctest.New(t, "a", "b", "c")

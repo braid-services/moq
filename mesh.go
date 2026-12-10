@@ -112,15 +112,16 @@ type mesh struct {
 	// writes under it and reads without.
 	mu    sync.RWMutex
 	peers map[string]*peer
-	incs  map[string]uint64 // each node's newest incarnation known, which outlives its peer
+	incs  map[string]uint64 // each node's newest incarnation known, which outlives its peer until its wait
 	conns map[uint64]dialed // what dial made, until it ends, by a sequence
 	next  uint64            // the last conn's sequence
 }
 
-// dialed is a connection dial made to the relay of node's newest
-// incarnation known as it was made.
+// dialed is a connection dial made to the relay of node's incarnation inc,
+// its newest known as it was made.
 type dialed struct {
 	node string
+	inc  uint64
 	conn session.Conn
 }
 
@@ -288,7 +289,7 @@ func (s *mesh) saw(node string, pr *peer, inc uint64) (older bool) {
 		s.locked(func() {
 			if inc > s.incs[node] {
 				s.incs[node] = inc
-				s.hangUp(node)
+				s.hangUp(node, inc)
 			}
 		})
 	}
@@ -476,11 +477,15 @@ func (s *mesh) wait(node string) *wait {
 	return w
 }
 
-// prune drops the waits of forgotten nodes over for long, so that they do
-// not pile up.
+// prune drops the waits of forgotten nodes over for long, and the newest
+// incarnation known of each, so that they do not pile up.
 func (s *mesh) prune() {
 	maps.DeleteFunc(s.waits, func(n string, w *wait) bool {
-		return s.peers[n] == nil && s.over(w)
+		if s.peers[n] != nil || !s.over(w) {
+			return false
+		}
+		s.locked(func() { delete(s.incs, n) })
+		return true
 	})
 }
 
@@ -528,7 +533,7 @@ func (s *mesh) wrote(node string, from proc.PID) {
 // gone says whether process, of node's, is one seen to end, or older.
 func (s *mesh) gone(node string, process proc.PID) bool {
 	w := s.waits[node]
-	return w != nil && !newer(process, w.gone)
+	return w != nil && !w.gone.IsZero() && !newer(process, w.gone)
 }
 
 // found is pr's courier reaching its process: it is sent this one's
@@ -658,30 +663,36 @@ func (s *mesh) dropPeer(pr *peer) {
 }
 
 // apply changes the copy from what a peer advertised, old, to what it
-// advertises, now. Both are of one RelayAddr: a newer incarnation's hello
-// drops the older's before its Sync comes.
+// advertises, now, each under the RelayAddr it came with: a courier may
+// reach a newer incarnation, whose Sync replaces the older's, before its
+// hello drops them.
 func (s *mesh) apply(old, now *ads) {
 	ctx := context.Background()
 	for k, was := range old.tracks {
-		if _, ok := now.tracks[k]; !ok {
+		if info, ok := now.tracks[k]; !ok || info.RelayAddr != was.RelayAddr {
 			_ = s.st.copy.UnpublishTrack(ctx, k, was.RelayAddr)
 		}
 	}
 	for k, was := range old.spaces {
-		if _, ok := now.spaces[k]; !ok {
+		if info, ok := now.spaces[k]; !ok || info.RelayAddr != was.RelayAddr {
 			_ = s.st.copy.UnpublishNamespace(ctx, was.Prefix, was.RelayAddr)
 		}
 	}
 	for k, info := range now.tracks {
-		if was, ok := old.tracks[k]; !ok || string(was.Properties) != string(info.Properties) || !was.PublishedAt.Equal(info.PublishedAt) {
+		if was, ok := old.tracks[k]; !ok || !sameTrack(was, info) {
 			_ = s.st.copy.PublishTrack(ctx, info)
 		}
 	}
 	for k, info := range now.spaces {
-		if was, ok := old.spaces[k]; !ok || !was.PublishedAt.Equal(info.PublishedAt) {
+		if was, ok := old.spaces[k]; !ok || was.RelayAddr != info.RelayAddr || !was.PublishedAt.Equal(info.PublishedAt) {
 			_ = s.st.copy.PublishNamespace(ctx, info)
 		}
 	}
+}
+
+// sameTrack says whether a and b are one version of a track at one relay.
+func sameTrack(a, b discovery.TrackInfo) bool {
+	return a.RelayAddr == b.RelayAddr && string(a.Properties) == string(b.Properties) && a.PublishedAt.Equal(b.PublishedAt)
 }
 
 // relayAddr is the RelayAddr of the relay of node id: its name and
@@ -878,7 +889,7 @@ func (s *mesh) dial(ctx context.Context, addr string) (session.Conn, error) {
 		if s.incs[node] <= id.Incarnation {
 			s.next++ //nomutant:increment-decrement a conn's sequence need only differ from those before it, and from 0
 			seq = s.next
-			s.conns[seq] = dialed{node, conn}
+			s.conns[seq] = dialed{node, id.Incarnation, conn}
 		}
 	})
 	if seq == 0 {
@@ -889,14 +900,15 @@ func (s *mesh) dial(ctx context.Context, addr string) (session.Conn, error) {
 	return conn, nil
 }
 
-// hangUp closes the connections dial made to node's relays, as a newer
-// incarnation of node than any known is seen: all are of older ones, which
-// a host that crashed leaves open and silent until QUIC's idle timeout.
-// moq-go would keep their subscriptions, and add new subscribers to them,
-// until then. s.mu is held.
-func (s *mesh) hangUp(node string) {
+// hangUp closes the connections dial made to the relays of node's
+// incarnations older than inc, as inc is seen: a host that crashed leaves
+// them open and silent until QUIC's idle timeout, and moq-go would keep
+// their subscriptions, and add new subscribers to them, until then. Those
+// to inc stay: a node forgotten comes back as the incarnation it was. s.mu
+// is held.
+func (s *mesh) hangUp(node string, inc uint64) {
 	for _, d := range s.conns {
-		if d.node == node {
+		if d.node == node && d.inc < inc {
 			go func() { _ = d.conn.CloseWithError(0, "moq: a newer incarnation runs") }()
 		}
 	}
