@@ -538,3 +538,119 @@ func TestEndStopsWaits(t *testing.T) {
 		}
 	})
 }
+
+// A write that a forgotten node's ended process sent, and that comes late,
+// changes nothing: here c's withdrawal, which its courier carries, comes
+// after the end of c's process, which a's courier sees.
+func TestLateWriteOfAnEndedProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, hold := holding(t, "a", "c")
+		a, cn := c.Node("a"), c.Node("c")
+		nw := newNetwork()
+		ra := start(t, nw, a, "a")
+		rc := start(t, nw, cn, "c", "a")
+		announce(t, connect(t, rc), "room", "c")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+		hold("c", &moqv1.Update{}, 500*time.Millisecond)
+		exit(t, cn, rc.PID())
+		wantPeers(t, a, ra, "")
+		advertised(t, ra)
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		wantPeers(t, a, ra, "")
+		if got := couriers(a); len(got) != 0 {
+			t.Fatalf("a asks c again: couriers %v", got)
+		}
+	})
+}
+
+// A first Sync of an ended process that comes late, while a's next courier
+// to its node runs, changes nothing: here c's process resends its Sync, held
+// past its end, and its withdrawal longer, while a's courier reaches c's next
+// process, whose Sync is held longer still.
+func TestLateSyncOfAnEndedProcess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, hold := holding(t, "a", "c")
+		a, cn := c.Node("a"), c.Node("c")
+		nw := newNetwork()
+		rc := start(t, nw, cn, "c")
+		announce(t, connect(t, rc), "room", "1")
+		ra := start(t, nw, a, "a", "c")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+		advertised(t, ra, "c /room/1")
+
+		hold("c", &moqv1.Sync{}, 3*time.Second)
+		hold("c", &moqv1.Update{}, time.Minute)
+		exit(t, a, couriers(a)[0]) // asked again at 1s: c resends its Sync, held
+		time.Sleep(time.Second)
+		synctest.Wait()
+		exit(t, cn, rc.PID())
+		wantPeers(t, a, ra, "c absent")
+		start(t, nw, cn, "c")
+		hold("c", &moqv1.Sync{}, 10*time.Second)
+		time.Sleep(4 * time.Second) // asked again at 3s, c's next process found; the first Sync comes at 4s
+		synctest.Wait()
+		if len(couriers(a)) != 1 {
+			t.Fatalf("couriers %v, want the one to c's next process", couriers(a))
+		}
+		advertised(t, ra)
+	})
+}
+
+// The same, where the late Sync comes over a courier newer than the one
+// the last came over: c's process, which pins a, asks it anew.
+func TestLateSyncOverANewerCourier(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, hold := holding(t, "a", "c")
+		a, cn := c.Node("a"), c.Node("c")
+		nw := newNetwork()
+		ra := start(t, nw, a, "a", "c")
+		rc := start(t, nw, cn, "c", "a")
+		announce(t, connect(t, rc), "room", "1")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+		advertised(t, ra, "c /room/1")
+
+		hold("c", &moqv1.Sync{}, 3*time.Second)
+		hold("c", &moqv1.Update{}, time.Minute)
+		exit(t, cn, couriers(cn)[0]) // c asks a again at 1s, and resends its Sync, held
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		exit(t, cn, rc.PID())
+		hold("c", &moqv1.Sync{}, 10*time.Second)
+		start(t, nw, cn, "c", "a")
+		time.Sleep(3500 * time.Millisecond) // the first Sync comes at 4s
+		synctest.Wait()
+		advertised(t, ra)
+	})
+}
+
+// A Sync over a courier older than the one the last Sync came over changes
+// nothing, and the Updates over the newer one still count: here one from a
+// process of c's older than its courier to a, as a courier that c's process
+// replaced would send it.
+func TestSyncOverAnOlderCourier(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "c")
+		a, cn := c.Node("a"), c.Node("c")
+		nw := newNetwork()
+		early := sender(t, cn)
+		ra := start(t, nw, a, "a", "c")
+		rc := start(t, nw, cn, "c")
+		pub := connect(t, rc)
+		announce(t, pub, "room", "1")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+
+		early(ra.PID(), &moqv1.Sync{
+			Process: rc.PID().Proto(), Endpoint: "c", First: true,
+			Namespaces: []*moqv1.Namespace{{Prefix: [][]byte{[]byte("room"), []byte("x")}}},
+		})
+		synctest.Wait()
+		announce(t, pub, "room", "2")
+		synctest.Wait()
+		advertised(t, ra, "c /room/1", "c /room/2")
+	})
+}

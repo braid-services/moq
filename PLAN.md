@@ -30,14 +30,15 @@ deleted; git keeps it.
 Drafted 2026-12-10. D2 to D5 are the user's rulings of that day. The other
 decisions are the draft's, and stand until questioned.
 
-Phase 0 is done but for what needs the GitHub repository, which does not
-exist yet: CI has not run, and braid.services lists the module on the
-site's `moq-module` branch, not yet merged. D11 is checked: a module
-outside this one that imports moq-go's `relay`, `quicconn` and `wtconn`,
-at the pseudo-version of `draft-22`'s 4547d8c, builds with no `replace`.
-proc is at v0.4.0, which moq requires.
+Phase 0 is done: github.com/braid-services/moq runs CI, and
+braid.services lists the module. D11 is checked: a module outside this
+one that imports moq-go's `relay`, `quicconn` and `wtconn`, at the
+pseudo-version of `draft-22`'s 4547d8c, builds with no `replace`. moq
+requires `draft-22`'s f9c36ea, which changed only the relay: `Stop` no
+longer races a `Start`, an accept or a `Connect` it overtakes. proc is at
+v0.4.0, which moq requires.
 
-Phase 1's code is written, with coverage at 100% locally: the store, the
+Phase 1's code is written, with coverage at 100% in CI: the store, the
 mesh (groups' scope, ported), `Start`, `Connect` and the inspect map. A
 three-node `proctest` cluster passes each of Phase 1's checks below. Q3,
 Q6 and Q7 are settled, as D14, D15 and D17; Q2 is open.

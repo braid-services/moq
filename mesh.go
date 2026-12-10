@@ -56,6 +56,7 @@ type peer struct {
 	hailed      proc.PID    // the newest process that said hello while the courier reached none
 	process     proc.PID    // its process, as its last Sync named it
 	via         proc.PID    // the courier its last Sync came over, which its Updates follow
+	viaOf       proc.PID    // the process that Sync named, whose courier via is
 	endpoint    string      // where its relay is dialed, as its last Sync said
 	relay       proc.NodeID // its relay: the node incarnation its last Sync came from
 	ads         *ads
@@ -77,6 +78,8 @@ type wait struct {
 	until    time.Time   // when it is asked again, or was last asked
 	state    state       // what it was when lost
 	inc      uint64      // the newest incarnation it was known to have
+	gone     proc.PID    // the newest process seen to end: a Sync naming it, or an older one, is stale
+	goneVia  proc.PID    // the courier the last Sync of that process or an older one came over
 }
 
 // stop ends w's wait early.
@@ -483,10 +486,21 @@ func newer(a, b proc.PID) bool {
 	return a.Incarnation > b.Incarnation || a.Incarnation == b.Incarnation && a.ID > b.ID
 }
 
-// wrote is node writing to this process with no courier to it running: one
-// forgotten, or lost. It is asked again, at once unless it waits to be,
-// and syncs again.
-func (s *mesh) wrote(node string) { s.reach(node, false) }
+// wrote is node writing to this process, over from, with no courier to it
+// running: one forgotten, or lost. It is asked again, at once unless it
+// waits to be, and syncs again; a write over the courier a Sync of a
+// process seen to end came over, or an older one, changes nothing.
+func (s *mesh) wrote(node string, from proc.PID) {
+	if w := s.waits[node]; w == nil || w.goneVia.IsZero() || newer(from, w.goneVia) {
+		s.reach(node, false)
+	}
+}
+
+// gone says whether process, of node's, is one seen to end, or older.
+func (s *mesh) gone(node string, process proc.PID) bool {
+	w := s.waits[node]
+	return w != nil && !w.gone.IsZero() && !newer(process, w.gone)
+}
 
 // found is pr's courier reaching its process: it is sent this one's
 // advertisements, unless a newer process of node's said hello meanwhile,
@@ -513,6 +527,16 @@ func (s *mesh) lost(node string, pr *peer, process proc.PID, reason string) {
 	if hailed := pr.hailed; !hailed.IsZero() {
 		// node's process said hello while the courier asked: as if it said it now.
 		defer func() { s.saw(node, s.reach(node, true), hailed.Incarnation) }()
+	}
+	if !process.IsZero() && reason != proc.ReasonNoConnection {
+		// process ended, and with it its couriers.
+		w := s.wait(node)
+		if newer(process, w.gone) {
+			w.gone = process
+		}
+		if !newer(pr.viaOf, process) && newer(pr.via, w.goneVia) {
+			w.goneVia = pr.via
+		}
 	}
 	s.dropPeer(pr)
 	s.prune()
@@ -643,9 +667,16 @@ func relayAddr(id proc.NodeID) string { return id.String() }
 // synced takes a Sync from another node's moq process, from its courier.
 func (s *mesh) synced(from proc.PID, b *moqv1.Sync) {
 	node := from.Node
+	if s.gone(node, proc.PIDFromProto(b.GetProcess())) {
+		// Of a process seen to end, sent before it did, as is what its courier sends next.
+		if w := s.waits[node]; newer(from, w.goneVia) {
+			w.goneVia = from
+		}
+		return
+	}
 	pr := s.peers[node]
 	if pr == nil || pr.courier.IsZero() {
-		s.wrote(node)
+		s.wrote(node, from)
 		return
 	}
 	switch {
@@ -681,7 +712,7 @@ func (s *mesh) synced(from proc.PID, b *moqv1.Sync) {
 		pr.ads, pr.incoming, pr.process, pr.endpoint = now, nil, proc.PIDFromProto(b.GetProcess()), pr.incomingEnd
 		pr.relay = proc.NodeID{Name: node, Incarnation: from.Incarnation}
 	})
-	pr.state, pr.via, pr.incomingVia, pr.incomingEnd = synced, from, proc.PID{}, ""
+	pr.state, pr.via, pr.viaOf, pr.incomingVia, pr.incomingEnd = synced, from, pr.process, proc.PID{}, ""
 	s.apply(old, now)
 }
 
@@ -690,7 +721,7 @@ func (s *mesh) updated(from proc.PID, b *moqv1.Update) {
 	node := from.Node
 	pr := s.peers[node]
 	if pr == nil || pr.courier.IsZero() {
-		s.wrote(node)
+		s.wrote(node, from)
 		return
 	}
 	if pr.ads == nil || from != pr.via || pr.endpoint == "" {

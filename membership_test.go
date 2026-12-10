@@ -9,6 +9,7 @@ import (
 	"braid.services/proc/proctest"
 
 	"braid.services/moq"
+	moqv1 "braid.services/moq/proto/braid/moq/v1"
 )
 
 // Membership says which nodes to ask, Select which of them; a node that
@@ -122,5 +123,95 @@ func TestNewerIncarnationReported(t *testing.T) {
 		mem.emit(proc.Member{Name: "b", Incarnation: incB, Metadata: map[string]string{"moq": "yes"}}, false)
 		synctest.Wait()
 		wantPeers(t, c.Node("a"), ra, "b syncing") // an older incarnation's end changes nothing
+	})
+}
+
+// A node Membership reports gone, whose process still runs and writes, is
+// asked again and syncs: here c, which pins a, publishes after a drops it.
+func TestForgottenWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "c")
+		a := c.Node("a")
+		nw := newNetwork()
+		mem := &members{up: []proc.Member{selected("a"), selected("c")}}
+		ra := run(t, a, moq.Config{Listener: nw.listen("a"), Endpoint: "a", Dial: nw.dial, Membership: mem, Select: takesSelected})
+		rc := start(t, nw, c.Node("c"), "c", "a")
+		pub := connect(t, rc)
+		announce(t, pub, "room", "1")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+		advertised(t, ra, "c /room/1")
+
+		mem.emit(selected("c"), false)
+		synctest.Wait()
+		wantPeers(t, a, ra, "")
+		advertised(t, ra)
+		announce(t, pub, "room", "2")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+		advertised(t, ra, "c /room/1", "c /room/2")
+	})
+}
+
+// A late write of a listed node's ended process changes nothing, though
+// Membership drops the node before it comes: the node's wait keeps the
+// courier that ended.
+func TestLateWriteAfterUnlist(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, hold := holding(t, "a", "c")
+		a, cn := c.Node("a"), c.Node("c")
+		nw := newNetwork()
+		mem := &members{up: []proc.Member{selected("a"), selected("c")}}
+		ra := run(t, a, moq.Config{Listener: nw.listen("a"), Endpoint: "a", Dial: nw.dial, Membership: mem, Select: takesSelected})
+		rc := start(t, nw, cn, "c")
+		announce(t, connect(t, rc), "room", "c")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+		hold("c", &moqv1.Update{}, 500*time.Millisecond)
+		exit(t, cn, rc.PID())
+		wantPeers(t, a, ra, "c absent")
+		mem.emit(proc.Member{Name: "c"}, true) // up, and not selected
+		synctest.Wait()
+		wantPeers(t, a, ra, "")
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		wantPeers(t, a, ra, "")
+		if got := couriers(a); len(got) != 0 {
+			t.Fatalf("a asks c again: couriers %v", got)
+		}
+	})
+}
+
+// A late write over a courier whose Sync named a process seen to end changes
+// nothing, though no Sync over that courier was taken: here c's process,
+// which pins a, syncs over its next courier, held past its end, and its
+// withdrawal follows, held longer, once Membership drops c and c runs a
+// process that asks no one.
+func TestLateWriteOverANewerCourier(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, hold := holding(t, "a", "c")
+		a, cn := c.Node("a"), c.Node("c")
+		nw := newNetwork()
+		mem := &members{up: []proc.Member{selected("a"), selected("c")}}
+		ra := run(t, a, moq.Config{Listener: nw.listen("a"), Endpoint: "a", Dial: nw.dial, Membership: mem, Select: takesSelected})
+		rc := start(t, nw, cn, "c", "a")
+		announce(t, connect(t, rc), "room", "c")
+		synctest.Wait()
+		wantPeers(t, a, ra, "c synced")
+
+		hold("c", &moqv1.Sync{}, 3*time.Second)
+		hold("c", &moqv1.Update{}, 5*time.Second)
+		exit(t, cn, couriers(cn)[0]) // c asks a again at 1s, and syncs over its next courier, held
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		exit(t, cn, rc.PID())
+		wantPeers(t, a, ra, "c absent")
+		mem.emit(proc.Member{Name: "c"}, true) // up, and not selected
+		synctest.Wait()
+		wantPeers(t, a, ra, "")
+		start(t, nw, cn, "c")
+		time.Sleep(10 * time.Second) // the Sync comes at 4s, the withdrawal at 9s
+		synctest.Wait()
+		wantPeers(t, a, ra, "")
 	})
 }

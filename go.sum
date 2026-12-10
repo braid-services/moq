@@ -1,7 +1,7 @@
 braid.services/proc v0.4.0 h1:7ALvN86+OEN9XT8+1VV4x0oiH3UwTyQxga5vIvkkBBM=
 braid.services/proc v0.4.0/go.mod h1:obPxtAm5dQwC0JWLKAbhBnnK0596ed+XrTBn/NrRjhs=
-github.com/floatdrop/moq-go v0.0.0-20261107175010-4547d8c13e74 h1:leN/I4ia+VZzBbAQJ7ZTbDj6nP8rjet5reyRfj/CG7c=
-github.com/floatdrop/moq-go v0.0.0-20261107175010-4547d8c13e74/go.mod h1:ZoL55V3LK8zeIA2vKGz92J41bXD3lWMrW/isIANsqls=
+github.com/floatdrop/moq-go v0.0.0-20261210074046-f9c36ea6ac65 h1:kVB8JFMym0pf8OWEl69XD8gU6kEzQRKpCxpQZq5bXQw=
+github.com/floatdrop/moq-go v0.0.0-20261210074046-f9c36ea6ac65/go.mod h1:ZoL55V3LK8zeIA2vKGz92J41bXD3lWMrW/isIANsqls=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
 github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
