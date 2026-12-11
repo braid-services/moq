@@ -7,25 +7,25 @@ github.com/floatdrop/moq-go on each braid.services/proc node, as a
 process, and routes tracks between the relays of a cluster. moq is the
 relays' `DiscoveryStore`: each node's relay process keeps a copy of what
 every relay advertises, replicated over proc, and the relays dial each
-other over QUIC to carry objects. [PLAN.md](PLAN.md) says what comes and in
-what order, until Part 2 is released.
+other over QUIC to carry objects. [docs/DESIGN.md](docs/DESIGN.md) says why
+it is built as it is.
 
 ## Working rules
 
 - **Objects never ride proc.** proc's links carry advertisements and
-  endpoints; relays carry objects over QUIC, through `Config.Dial` (PLAN.md
-  D4). A payload is bytes, opaque here as in moq-go: no typed tracks (D5).
+  endpoints; relays carry objects over QUIC, through `Config.Dial`. A
+  payload is bytes, opaque here as in moq-go: no typed tracks.
 - **The store never waits on a peer.** moq-go's registries call the store
   holding their own locks, so `Publish*`, `Unpublish*` and `Withdraw` change
   the node's copy under a lock and hand the process what to send; `Find*`
-  and watches read the copy (D9). Nothing that waits on a peer runs on the
+  and watches read the copy. Nothing that waits on a peer runs on the
   relay process's goroutine: a send, a monitor or a call to another node
   goes through a process of its own, as in groups.
 - **A node advertises for itself only.** The `RelayAddr` of what a peer
   sends is that peer's node name and incarnation (`a#2`), taken from the
   link, never from the message, and a peer's advertisements go when proc
-  or Membership says it is gone (D10).
-- **moq-go's types are moq's API where moq-go is the subject** (D3):
+  or Membership says it is gone.
+- **moq-go's types are moq's API where moq-go is the subject**:
   `relay.Config`, `relay.Listener`, `session.Conn` and the rest are not
   wrapped. What moq needs of moq-go is changed there, in
   github.com/floatdrop/moq-go, not worked around here.
@@ -44,7 +44,7 @@ what order, until Part 2 is released.
   `slices.Contains`, `slices.SortFunc`, `maps.Keys`, `cmp.Or`, `errors.Join`,
   `sync.OnceValue`. If a builtin or stdlib function does it, call it.
 - **Dependencies are the standard library, braid.services/proc, protobuf
-  and moq-go's `relay`, `relay/discovery` and `moqt` packages** (D11).
+  and moq-go's `relay`, `relay/discovery` and `moqt` packages**.
   Outside its tests moq imports none of moq-go's `quicconn`, `wtconn` and
   `relaynet`, so it compiles without quic-go. For the tests, proc's
   `proctest` and moq-go's `memconn`.
