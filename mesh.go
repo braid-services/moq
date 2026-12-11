@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/floatdrop/moq-go/pkg/moqt"
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
 	"github.com/floatdrop/moq-go/pkg/relay"
 	"github.com/floatdrop/moq-go/pkg/relay/discovery"
@@ -99,7 +100,9 @@ type mesh struct {
 	st     *store
 	relay  *relay.Relay
 	counts *counts
-	p      *proc.Process[proto.Message]
+	// stopping is closed as the process begins to stop its relay.
+	stopping chan struct{}
+	p        *proc.Process[proto.Message]
 
 	bridge   proc.PID            // the membership watch, while it runs
 	rewatch  *time.Timer         // starts it again
@@ -129,7 +132,7 @@ func newMesh(n *proc.Node, cfg Config, st *store) *mesh {
 	return &mesh{
 		cfg: cfg, n: n, here: n.ID().Name, st: st, counts: &counts{},
 		couriers: map[proc.PID]string{}, waits: map[string]*wait{}, peers: map[string]*peer{},
-		incs: map[string]uint64{}, conns: map[uint64]dialed{},
+		incs: map[string]uint64{}, conns: map[uint64]dialed{}, stopping: make(chan struct{}),
 	}
 }
 
@@ -165,6 +168,7 @@ func (s *mesh) run(p *proc.Process[proto.Message]) error {
 // The couriers carry the withdrawal meanwhile; the peers drop what is left
 // when this process ends.
 func (s *mesh) stop(ended <-chan struct{}) {
+	close(s.stopping)
 	_ = s.st.Withdraw(context.Background(), s.st.here)
 	s.flush()
 	_ = s.relay.Stop(context.Background())
@@ -177,6 +181,19 @@ func (s *mesh) stop(ended <-chan struct{}) {
 		s.rewatch.Stop()
 	}
 	s.locked(func() { clear(s.peers) })
+}
+
+// local closes sess, a session of the node's own processes with the
+// relay, as the relay begins to stop, so that the stop does not wait the
+// GOAWAY timeout for it.
+func (s *mesh) local(sess *session.Session) {
+	go func() {
+		select {
+		case <-s.stopping:
+			_ = sess.Close(moqt.SessionNoError, "moq: relay stopping")
+		case <-sess.Done():
+		}
+	}()
 }
 
 func (s *mesh) handle(m proc.Msg[proto.Message]) {

@@ -81,6 +81,9 @@ type Config struct {
 type Relay struct {
 	m   *mesh
 	pid proc.PID
+
+	mu sync.Mutex
+	o  *own // the node's own session, for Publish and Subscribe, once begun
 }
 
 // Start runs n's relay, in a process registered as Name, which lasts until

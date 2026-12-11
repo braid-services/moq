@@ -5,11 +5,17 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
+	"github.com/floatdrop/moq-go/pkg/moqt"
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
 	"github.com/floatdrop/moq-go/pkg/relay/discovery"
 
+	"google.golang.org/protobuf/proto"
+
 	"braid.services/proc"
+
+	moqv1 "braid.services/moq/proto/braid/moq/v1"
 )
 
 // SetBudget sets how large a Sync or an Update grows before the next one
@@ -64,3 +70,54 @@ func Dial(ctx context.Context, r *Relay, relayAddr string) (session.Conn, error)
 
 // Store is r's node's discovery store.
 func Store(r *Relay) discovery.DiscoveryStore { return r.m.st }
+
+// FailSpawns has the spawns of subscriptions and watches fail with err,
+// and returns a function that sets them back.
+func FailSpawns(err error) func() {
+	old := spawn
+	spawn = func(*proc.Node, func(*proc.Process[proto.Message]) error) (proc.Addr[proto.Message], error) {
+		return proc.Addr[proto.Message]{}, err
+	}
+	return func() { spawn = old }
+}
+
+// FailSpawnsAfter is FailSpawns, each spawn failing once gate is closed.
+func FailSpawnsAfter(gate <-chan struct{}, err error) func() {
+	old := spawn
+	spawn = func(*proc.Node, func(*proc.Process[proto.Message]) error) (proc.Addr[proto.Message], error) {
+		<-gate
+		return proc.Addr[proto.Message]{}, err
+	}
+	return func() { spawn = old }
+}
+
+// Parked counts the streams r's node's session holds for Track Aliases
+// below 64 that no subscription takes, and drops them.
+func Parked(r *Relay) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for alias := range uint64(64) {
+		n += r.o.demux.HandleTrack(alias, func(s *session.IncomingSubgroupStream) { s.Cancel(moqt.StreamResetCancelled) })
+	}
+	return n
+}
+
+// TakeLate hands s to a subscription's feed that is ending, as the demux
+// may after HandleTrack retired the subscription's alias, and returns the
+// count of the objects the feed sends of it.
+func TakeLate(s *session.IncomingSubgroupStream) *atomic.Int64 {
+	sent := new(atomic.Int64)
+	f := &feed{over: true, streams: map[*session.IncomingSubgroupStream]bool{}, changed: make(chan struct{}, 1)}
+	f.send = func(*moqv1.Object) { sent.Add(1) }
+	f.take(s)
+	return sent
+}
+
+// CloseOwn closes the session of r's node that Publish and Subscribe
+// share, as the relay may.
+func CloseOwn(r *Relay) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = r.o.sess.Close(moqt.SessionNoError, "closed")
+}

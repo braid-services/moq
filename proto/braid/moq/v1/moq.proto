@@ -1,5 +1,7 @@
 // braid.moq.v1 is what the moq processes of a cluster's nodes say to each
-// other: each one's relay's advertisements, and where its relay listens.
+// other: each one's relay's advertisements, and where its relay listens;
+// and what a process that subscribes to a track, or watches namespaces,
+// receives.
 syntax = "proto3";
 
 package braid.moq.v1;
@@ -102,4 +104,25 @@ message Retry {
   string node = 1;
   // Which of the node's waits it ends: a later one is not ended early.
   uint64 seq = 2;
+}
+
+// Object is an object of a track a process subscribed to, which the
+// subscription's process sends it as moq-go decoded it: its Group,
+// Subgroup and Object IDs, its Object Status, its Object Properties,
+// opaque, and its payload. An object that came as a datagram has Subgroup
+// ID 0.
+message Object {
+  uint64 group = 1;
+  uint64 subgroup = 2;
+  uint64 id = 3;
+  uint64 status = 4;
+  bytes properties = 5;
+  bytes payload = 6;
+}
+
+// Announced is a namespace under the prefix a process watches, published
+// at some node's relay, or, done, no longer published.
+message Announced {
+  repeated bytes namespace = 1;
+  bool done = 2;
 }

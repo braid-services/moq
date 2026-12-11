@@ -73,7 +73,16 @@ Phase 3 is done: the README, the package doc and its example, and
 Phase 4 is done: v0.4.0 was tagged on 2026-12-10, on e006406, after CI,
 the nightly and the mutation pass. Its GitHub release has the notes,
 the module proxy serves it, and braid.services gives it (site b449610).
-Phase 5, Part 2, is next.
+
+Phase 5, as of 2026-12-11, is done but for its release, which the
+nightly and the mutation pass precede, as for v0.4.0. The code is written
+(`tracks.go`): `Track`, `Namespace`, `Publish`, `Subscribe` and `Watch`.
+Q8 and Q9 are settled, as D22 and D23, and D24 to D27 record what building
+them decided. Each promise has a test, `docs/INVARIANTS.md` has I13 to
+I17, and `scripts/bugs.sh` puts back a bug for each. Building it found a
+bug in moq-go, fixed in `draft-22` at af64cb1 (D27): the relay ended a
+track's subscribers at the upstream's `PUBLISH_DONE`, before the streams
+it counts came.
 
 ## The API
 
@@ -94,15 +103,21 @@ own, err := r.Connect(ctx) // the relay's in-process *session.Session, as relay.
 `Config` also takes `Peers`, `Select` and `Retry`, with groups' meaning.
 `Start` returns once the moq process is spawned; it starts the relay.
 
-Part 2, a sketch that Phase 5 settles:
+Part 2, for a process `p` of the relay's node:
 
 ```go
 t := moq.Track{Namespace: moq.Namespace("room", "42"), Name: "audio"}
 
-pub, err := r.Publish(ctx, p, t)   // owned by p: the track ends when p does
+pub, err := r.Publish(ctx, p, t)   // a *moq.Publication, moq-go's, owned by p: the track ends when p does
 sub, err := r.Subscribe(ctx, p, t) // p receives a *moqv1.Object from sub.From; the Down with sub.Ref is the track's end
 w, err := r.Watch(ctx, p, moq.Namespace("room")) // p receives a *moqv1.Announced for each namespace under the prefix
+
+sub.Cancel(p) // no Down with sub.Ref comes; w.Cancel(p) likewise
 ```
+
+A Down's reason is normal for a track that ended with `TRACK_ENDED`,
+`moq.ReasonRelayStopped` when the node's relay stopped, and names the code
+of any other `PUBLISH_DONE`.
 
 ## Decisions
 
@@ -129,16 +144,19 @@ w, err := r.Watch(ctx, p, moq.Namespace("room")) // p receives a *moqv1.Announce
 | D19 | The `DiscoveryStore` contract is a suite in moq-go, `relay/discovery/discoverytest`, which `MemoryStore`'s tests and moq's `TestStoreContract` run (Q4) | A second store anywhere runs the same suite. moq-go's `memconn` fix, a refused stream open that ended neither half, came with it |
 | D20 | No Quint model of the Hello, Sync and Update protocol in v0.4.0 (Q5): FuzzRelays, whose checker checks each promise on every run, and the bugs put back check it | A model follows if a bug put back escapes the fuzzer and the tests, groups' rule |
 | D21 | moq-go's `relay.Config.PeerRelay` says which accepted sessions are other relays', whose `SUBSCRIBE`, `TRACK_STATUS` and `FETCH` are served from the relay's own publishers only; moq marks the sessions its relays dial each other with an AUTHORIZATION TOKEN of Token Type 0, "negotiated out-of-band" (§8.9), through `UpstreamSessionOptions` (Q11, the user's ruling of 2026-12-10) | No wire change in moq-go, and no registration. A client that sends the token narrows only its own routing. A namespace may be published at several nodes |
+| D22 | An object reaches a mailbox as a `*moqv1.Object`, one for each subscriber, and one a full mailbox refuses is missed with no `Down`, as a pubsub event is (Q8). Measured with `BenchmarkAudio`, 50 objects of 160 bytes: with one subscriber, 1.9 µs an object against `Connect`'s 1.7 to 1.9; with eight, 746 ns against 577 to 616, one allocation more for each object a subscriber receives | `Connect` stays for a program that must not pay for the copy |
+| D23 | `Publish` adds to moq-go's `Publish` the process's ownership, the hold of the track's namespace (D16) and the serving of the publication's Broker; objects are written with moq-go's `Publication` (Q9) | The relay's `REQUEST_UPDATE`s are answered: while it pauses a track, `OpenSubgroup` and `SendDatagram` fail with `session.ErrForwardPaused` |
+| D24 | `Publish` and `Subscribe` share one session of the node's own with its relay, which starts with the first and ends with the relay. It declines, `DOES_NOT_EXIST`, the `SUBSCRIBE`s the relay sends it for the tracks of a held namespace that no publication of it has | One session for all of a node's processes' tracks, their objects demultiplexed by alias |
+| D25 | Each `Watch` has a session of its own: moq-go's relay refuses a `SUBSCRIBE_NAMESPACE` whose prefix overlaps one of the same session's (`PREFIX_OVERLAP`) | A watch costs a session, which ends with it |
+| D26 | A name moq-go's parser refuses is refused before it is sent (I17): more than 32 namespace fields, an empty field, more than 4096 bytes (§8.7). The relay closes a session that sends one, which would end every subscription of the node's processes | moq-go closes a client's session at such a name; it is reported to moq-go's author |
+| D27 | moq-go's relay forwards the streams an upstream's `PUBLISH_DONE` counts before it sends its own (§9.9), waiting 5 s at most, at af64cb1 of `draft-22`; moq requires ece16cd, which also takes golang.org/x/net v0.64.0 for GO-2026-7051. A subscription's process also waits for them before it ends, 5 s at most (`feed.drain`) | The `Down` comes after every object (I14). A stream that never comes holds it back 5 s at each relay and 5 s at the subscriber |
 
 ## Open questions
 
 A question goes here with its default until decided and the phase that
 settles it, and moves to the decisions once settled.
 
-| # | Question | Default | Settled in |
-|---|---|---|---|
-| Q8 | Part 2: does an object reach a mailbox as a `*moqv1.Object`, a copy for each, and what does a full mailbox do to the subscription? | Yes, and a refused object is missed with no `Down`, as a pubsub event is. `Connect` stays for a program that must not pay for the copy. Measured before it is settled | Phase 5 |
-| Q9 | Part 2: what does `Publish` add to `session.Session.Publish`: only ownership by a process, or groups and subgroups of its own? | Only ownership: the publication ends with its process, and objects are written with moq-go's `Publication` | Phase 5 |
+None is open.
 
 Not in Part 1 or Part 2: an `Authorizer` that calls a process, OpenTelemetry
 metrics from `relay.Metrics` (an application passes its own in

@@ -19,31 +19,37 @@ import (
 	"github.com/floatdrop/moq-go/pkg/moqt/message"
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
 	"github.com/floatdrop/moq-go/pkg/moqt/track"
+	"github.com/floatdrop/moq-go/pkg/moqt/wire"
 	"github.com/floatdrop/moq-go/pkg/relay"
 	"github.com/floatdrop/moq-go/pkg/relay/discovery"
+
+	"google.golang.org/protobuf/proto"
 
 	"braid.services/proc"
 	"braid.services/proc/proctest"
 
 	"braid.services/moq"
+	moqv1 "braid.services/moq/proto/braid/moq/v1"
 )
 
 // FuzzRelays runs three nodes, each with a relay that asks the others its
 // Membership reports, and, as the input's first byte says, the others by
 // Peers, through the operations the rest spells, two bytes each: sessions
 // that connect, publish namespaces and tracks, end them, subscribe to
-// tracks, and close; watches of a node's store, of tracks or of namespaces,
+// tracks, and close; processes that publish a track with Relay.Publish, and
+// exit; watches of a node's store, of tracks or of namespaces,
 // and their cancels; partitions, crashes, stops and restarts at new
 // endpoints; relays that exit and start again; Membership reporting a node
 // up, taken by Select or not, gone, or as an older incarnation, and its
 // watch ending; waits; and moq processes slow to take what reaches them,
 // and to send. Then it heals the cluster, has each Membership report every
 // node as it is, lets it go quiet, and checks each node's copy and a new
-// watch's start, each watch's view, each relay's peers, and that what a
-// track's publisher writes reaches a subscriber at each other node; a
-// watch's events too, as they come, and that no SUBSCRIBE is refused for
-// fuzzMaxSubscriptions.
-// Guards I01, I02, I03, I05, I07, I08, I12.
+// watch's start, what a process's Relay.Watch hears first, each watch's
+// view, each relay's peers, and that what a track's publisher writes
+// reaches a subscriber at each other node, a session and a process
+// subscribed with Relay.Subscribe; a watch's events too, as they come, and
+// that no SUBSCRIBE is refused for fuzzMaxSubscriptions.
+// Guards I01, I02, I03, I05, I07, I08, I12, I14.
 func FuzzRelays(f *testing.F) {
 	for _, seed := range [][]byte{
 		{},                                // nothing
@@ -59,6 +65,10 @@ func FuzzRelays(f *testing.F) {
 		{0, 4, 1, 5, 0, 0, 0, 1, 0, 3, 0},                                                  // a watch cancelled; a session closed
 		{0, 0, 0, 1, 0, 2, 0, 8, 0, 9, 0, 10, 1, 0, 0, 1, 0, 2, 0},                         // a's crash and restart, b's relay restarted: delivery again
 		{0, 0, 0, 0, 1, 1, 0, 2, 0, 11, 200, 14, 1, 11, 200, 8, 0, 9, 0, 0, 0, 1, 1, 2, 1}, // b subscribes to a's track, then a crashes and comes back with it
+		{0, 15, 0, 11, 200},                                                                // a process at a publishes t0
+		{0, 15, 0, 15, 0, 11, 200},                                                         // a process at a publishes t0, then exits
+		{0, 15, 0, 10, 0, 15, 0},                                                           // a's relay restarts under a process's publication; another publishes
+		{0, 15, 3, 15, 1, 8, 0, 9, 0},                                                      // processes at a and b publish t1 and t0; a crashes and comes back
 	} {
 		f.Add(seed)
 	}
@@ -96,6 +106,7 @@ const (
 	opSlow
 	opMember
 	opSubscribe
+	opProcess
 	opCount
 )
 
@@ -125,13 +136,15 @@ type relaysWorld struct {
 }
 
 // fuzzSession is a session of a node's program with its relay, and what it
-// publishes.
+// publishes; or a process that publishes a track with Relay.Publish, which
+// holds the track's namespace.
 type fuzzSession struct {
 	id     int
 	node   string
-	sess   *session.Session
-	alive  bool                                  // its relay runs, and it did not close
-	spaces map[int]*session.NamespacePublication // by index in fuzzSpaces
+	sess   *session.Session                      // nil for a process
+	owner  proc.PID                              // the process, if one publishes
+	alive  bool                                  // its relay runs, and it did not close or exit
+	spaces map[int]*session.NamespacePublication // by index in fuzzSpaces; nil for a process's
 	tracks map[int]*fuzzTrack                    // by index in fuzzTracks
 }
 
@@ -285,6 +298,8 @@ func (w *relaysWorld) do(op, arg byte) {
 		if s := w.session(arg & 15); s != nil {
 			w.subscribe(s, int(arg>>4)%len(fuzzTracks))
 		}
+	case opProcess:
+		w.process(n, int(arg/3)%len(fuzzTracks))
 	case opClose:
 		if s := w.session(arg); s != nil {
 			_ = s.sess.Close(0, "done")
@@ -363,7 +378,7 @@ func (w *relaysWorld) do(op, arg byte) {
 
 // session is the live session arg picks, or nil when there is none.
 func (w *relaysWorld) session(arg byte) *fuzzSession {
-	live := slices.DeleteFunc(slices.Clone(w.sessions), func(s *fuzzSession) bool { return !s.alive })
+	live := slices.DeleteFunc(slices.Clone(w.sessions), func(s *fuzzSession) bool { return !s.alive || s.sess == nil })
 	if len(live) == 0 {
 		return nil
 	}
@@ -449,6 +464,50 @@ func (w *relaysWorld) publish(s *fuzzSession, i int) {
 		return
 	}
 	s.tracks[i] = &fuzzTrack{pub: pub}
+}
+
+// process has a process at node publish the track i of fuzzTracks with
+// Relay.Publish, or, if one does, exits it.
+func (w *relaysWorld) process(node string, i int) {
+	if !w.up[node] {
+		return
+	}
+	for _, s := range w.sessions {
+		if s.alive && s.owner != (proc.PID{}) && s.node == node && s.tracks[i] != nil {
+			s.alive = false
+			if err := w.c.Node(node).Exit(w.t.Context(), s.owner, "done"); err != nil {
+				w.t.Fatal(err)
+			}
+			w.waitExit(node, s.owner)
+			return
+		}
+	}
+	tr, r := fuzzTracks[i], w.relays[node]
+	pubs := make(chan *moq.Publication, 1)
+	a, err := w.c.Node(node).Spawn(func(p *proc.Process[proto.Message]) error {
+		pub, err := r.Publish(w.t.Context(), p, moq.Track{Namespace: ns(tr.fields...), Name: tr.name})
+		if err != nil {
+			pubs <- nil
+			return err
+		}
+		pubs <- pub
+		_, err = p.Receive()
+		return err
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	pub := <-pubs
+	if pub == nil {
+		w.broke("Refused: a process's Publish of %s at %s", tr.name, node)
+		return
+	}
+	space := slices.IndexFunc(fuzzSpaces, func(f []string) bool { return slices.Equal(f, tr.fields) })
+	mark(w.announced, space, node)
+	w.sessions = append(w.sessions, &fuzzSession{
+		id: len(w.sessions), node: node, owner: a.PID(), alive: true,
+		spaces: map[int]*session.NamespacePublication{space: nil}, tracks: map[int]*fuzzTrack{i: {pub: pub.Publication}},
+	})
 }
 
 // fuzzMaxSubscriptions bounds the subscriptions a session holds at a fuzz
@@ -728,6 +787,7 @@ func (w *relaysWorld) check() {
 		if got := snapshot(st.WatchNamespaces, namespaceEvent); !maps.Equal(got, spaces) {
 			w.broke("Watched: a new watch of %s's namespaces starts from %q, its copy is %q", node, got, spaces)
 		}
+		w.watchedBy(node, spaces)
 		info := inspect(w.t, w.c.Node(node), w.relays[node])
 		for _, o := range fuzzNodes {
 			state := info["peer "+o]
@@ -766,6 +826,49 @@ func (w *relaysWorld) check() {
 	w.deliveries()
 	if len(w.broken) > 0 {
 		w.t.Fatalf("%q", w.broken)
+	}
+}
+
+// watchedBy has a process at node watch every namespace with Relay.Watch,
+// and checks that it hears of those in spaces, node's copy, at first.
+func (w *relaysWorld) watchedBy(node string, spaces map[string]string) {
+	heard := make(chan string, 64)
+	watching := make(chan error, 1)
+	r := w.relays[node]
+	a, err := w.c.Node(node).Spawn(func(p *proc.Process[proto.Message]) error {
+		_, err := r.Watch(w.t.Context(), p, ns())
+		watching <- err
+		for err == nil {
+			var m proc.Msg[proto.Message]
+			if m, err = p.Receive(); err == nil {
+				if an, ok := m.Body.(*moqv1.Announced); ok && !an.Done {
+					heard <- fmt.Sprint(wire.TrackNamespace(an.Namespace))
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer func() { _ = w.c.Node(node).Exit(w.t.Context(), a.PID(), "done") }()
+	if err := <-watching; err != nil {
+		w.broke("Watched: a process's Watch at %s: %v", node, err)
+		return
+	}
+	synctest.Wait()
+	var got, want []string
+	for range len(heard) {
+		got = append(got, <-heard)
+	}
+	for k := range spaces {
+		_, space, _ := strings.Cut(k, " ")
+		want = append(want, space)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if want = slices.Compact(want); !slices.Equal(got, want) {
+		w.broke("Watched: a process's Watch at %s hears of %q, its copy holds %q", node, got, want)
 	}
 }
 
@@ -896,19 +999,62 @@ func (w *relaysWorld) deliver(s *fuzzSession, i int, y string) {
 	}
 	defer func() { _ = sub.Close() }()
 	got := receives(ctx, sess, what)
+	heard, by := w.hears(ctx, y, tr, what)
+	if by == (proc.PID{}) {
+		return
+	}
+	defer func() { _ = w.c.Node(y).Exit(w.t.Context(), by, "done") }()
 	if err := writeGroup(pub.pub, pub.groups, what); err != nil {
 		w.broke("Delivered: %s: write: %v", what, err)
 		return
 	}
 	pub.groups++
-	select {
-	case ok := <-got:
-		if !ok {
-			w.broke("Delivered: %s: its session ended first", what)
+	for _, at := range []struct {
+		name string
+		ok   <-chan bool
+	}{{"a session", got}, {"a process", heard}} {
+		select {
+		case ok := <-at.ok:
+			if !ok {
+				w.broke("Delivered: %s, to %s: its subscription ended first", what, at.name)
+			}
+		case <-ctx.Done():
+			w.broke("Delivered: %s, to %s: nothing came", what, at.name)
 		}
-	case <-ctx.Done():
-		w.broke("Delivered: %s: nothing came", what)
 	}
+}
+
+// hears has a process at y subscribe to tr with Relay.Subscribe, and says
+// whether an object of payload want comes before the subscription's Down.
+// It returns the process, or no PID if Subscribe failed.
+func (w *relaysWorld) hears(ctx context.Context, y string, tr fuzzName, want string) (<-chan bool, proc.PID) {
+	out := make(chan bool, 1)
+	subscribed := make(chan error, 1)
+	r := w.relays[y]
+	a, err := w.c.Node(y).Spawn(func(p *proc.Process[proto.Message]) error {
+		_, err := r.Subscribe(ctx, p, moq.Track{Namespace: ns(tr.fields...), Name: tr.name})
+		subscribed <- err
+		for err == nil {
+			var m proc.Msg[proto.Message]
+			if m, err = p.Receive(); err == nil && m.Down != nil {
+				out <- false
+				return nil
+			}
+			if obj, ok := m.Body.(*moqv1.Object); ok && string(obj.Payload) == want {
+				out <- true
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := <-subscribed; err != nil {
+		w.broke("Delivered: %s to a process at %s: Subscribe: %v", tr.name, y, err)
+		return nil, proc.PID{}
+	}
+	return out, a.PID()
 }
 
 // receives reads the subgroup streams sess accepts until an object of

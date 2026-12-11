@@ -139,6 +139,7 @@ mesh=mesh.go
 store=store.go
 codec=codec.go
 moq=moq.go
+tracks=tracks.go
 # moq's copy is moq-go's MemoryStore: its bugs are put back where it is. Go
 # refuses an overlay in the module cache, so a moq-go from there is copied
 # out, and the build pointed at the copy by a go.mod of its own.
@@ -158,6 +159,13 @@ if [ "$mode" != list ] && [[ $moqgo == "$(go env GOMODCACHE)"/* ]]; then
   moqgo=$tmp/moq-go
 fi
 memory=$moqgo/pkg/relay/discovery/memory.go
+
+# A test that fails with no bug put back would take every bug for caught.
+if [ "$mode" = tests ] && ! (cd "$tree" && go test -race -count=1 -timeout 5m .) >"$tmp/clean.txt" 2>&1; then
+  echo "FAIL the tests fail with no bug put back"
+  grep -m5 -- '--- FAIL\|panic\|build failed' "$tmp/clean.txt"
+  exit 1
+fi
 
 # I01
 # A node's changes are not told to its peers.
@@ -417,6 +425,102 @@ bug peersUnrecognized Refused $moq 's/return slices\.ContainsFunc\(sess\.SetupTo
 bug appOptionsDropped - $moq 's/\t\tif opts != nil \{\n\t\t\tall = opts\(relayAddr\)\n\t\t\}\n//'
 # The PeerRelay of Config.Relay goes unasked.
 bug appPeerIgnored - $moq 's/\}\) \|\| peer != nil && peer\(sess\)/})/'
+
+# I13
+# A publication outlives its process.
+bug pubOutlivesProcess - $tracks 's/\t\t_ = pub\.Done\(moqt\.PublishDoneTrackEnded, "moq: its process ended"\)\n//'
+# A namespace is unpublished when any publication of it ends.
+bug spaceReleasedEarly - $tracks 's/if s\.held--; s\.held == 0 \{/if s.held--; true {/'
+# A namespace stays published after its last publication ends.
+bug spaceKept - $tracks 's/\t\t\tdelete\(o\.spaces, key\)\n\t\t\t_ = s\.pub\.Close\(\)\n//'
+# A Publish that fails keeps its namespace published.
+bug failedPublishHolds - $tracks 's/\tif err != nil \{\n\t\trelease\(\)\n/\tif err != nil {\n/'
+# A publication's Broker is not served: the relay's REQUEST_UPDATEs go
+# unanswered.
+bug brokerUnserved - $tracks 's/\tgo func\(\) \{ _ = b\.Serve\(serving, nil\) \}\(\)\n/\t_, _ = b, serving\n/'
+# The node's session that Publish and Subscribe share is not started anew
+# once it ended.
+bug ownOnce - $tracks 's/\t\tcase <-r\.o\.sess\.Done\(\):/\t\tcase <-make(chan struct{}):/'
+
+# I14
+# A subscriber is sent no object of a stream.
+bug objectsUnsent Delivered $tracks 's/\t\t\tf\.send\(&moqv1\.Object\{Group: obj\.GroupID/\t\t\t_ = (\&moqv1.Object{Group: obj.GroupID/'
+# A datagram goes to no subscriber.
+bug datagramsUnrouted - $tracks 's/if h := o\.grams\[d\.TrackAlias\]; h != nil \{/if h := o.grams[d.TrackAlias]; false \&\& h != nil {/'
+# A PUBLISH_DONE ends a subscription before the streams it counts.
+bug drainSkipped - $tracks 's/\tf\.drain\(ctx, f\.done\.StreamCount, closed\)\n//'
+# A stream the relay counts but never sends holds the Down back for good.
+bug drainUnbounded - $tracks 's/\tctx, cancel := context\.WithTimeout\(ctx, drainWait\)\n/\tctx, cancel := context.WithCancel(ctx)\n/'
+# A stream still read does not hold the Down back.
+bug openStreamsIgnored - $tracks 's/return f\.seen\.Load\(\) < count \|\| len\(f\.streams\) > 0/return f.seen.Load() < count/'
+# The Down of a PUBLISH_DONE other than TRACK_ENDED is normal.
+bug doneReasonLost - $tracks 's/\tif f\.done\.StatusCode != moqt\.PublishDoneTrackEnded \{/\tif false {/'
+# A subscription its session's end ends is taken for one the relay's stop
+# ended.
+bug sessionEndTakenForStop - $tracks 's/\t\treturn &proc\.ExitError\{Reason: fmt\.Sprintf\("moq: %s ended: %v", what, err\)\}/\t\treturn \&proc.ExitError{Reason: ReasonRelayStopped}/'
+# A subscription the relay's stop ends is taken for one its publisher
+# ended.
+bug stopReasonLost - $tracks 's/\tcase f\.o\.stopped\(\) \|\| f\.done == nil:/\tcase f.done == nil:/'
+# The Down can come before objects still being sent.
+bug sendsUnawaited - $tracks 's/\tf\.sends\.Wait\(\)\n//'
+# A malformed datagram ends the routing of every datagram.
+bug malformedDatagramEnds - $tracks 's/\t\tcase errors\.Is\(err, session\.ErrMalformedTrack\):\n\t\t\tcontinue\n//'
+
+# I15
+# Cancel leaves the Down to come.
+bug cancelKeepsDown - $tracks 's/\tp\.Demonitor\(s\.Ref\)\n\ts\.stop\(\)/\ts.stop()/'
+# Cancel leaves the subscription running.
+bug cancelKeepsFeed - $tracks 's/\tp\.Demonitor\(s\.Ref\)\n\ts\.stop\(\)/\tp.Demonitor(s.Ref)/'
+# A subscription or a watch outlives its process.
+bug feedOutlivesSubscriber - $tracks 's/ctx, stop := context\.WithCancel\(p\.Context\(\)\)/ctx, stop := context.WithCancel(context.Background())/'
+# A stream handed over as the subscription ends is read.
+bug lateStreamRead - $tracks 's/\tif f\.over \{\n\t\ts\.Cancel\(moqt\.StreamResetCancelled\)\n\t\treturn\n\t\}\n//'
+# A subscription that ends leaves its streams open.
+bug openStreamsKept - $tracks 's/\tfor s := range f\.streams \{\n\t\ts\.Cancel\(moqt\.StreamResetCancelled\)\n\t\}\n//'
+# A subscription that ends leaves its SUBSCRIBE open.
+bug subscriptionKept - $tracks 's/\t_ = f\.sub\.Close\(\)\n\treturn err/\treturn err/'
+# A Subscribe whose process fails to spawn leaves its SUBSCRIBE open.
+bug subscribeLeaks - $tracks 's/\t\t_ = sub\.Close\(\)\n\t\treturn Subscription\{\}/\t\treturn Subscription{}/'
+# A Subscribe whose process fails to spawn leaves the streams sent for it
+# held at the node.
+bug spawnFailKeepsAlias - $tracks 's/\t\to\.demux\.HandleTrack\(sub\.TrackAlias\(\), nil\)\n//'
+# A subscription that ends leaves its context on its subscriber's.
+bug spawnForKeepsContext - $tracks 's/\t\t<-gate\n\t\tdefer stop\(\)\n/\t\t<-gate\n/'
+# A subscription its process ends while it drains waits out the streams.
+bug drainOutlivesSubscriber - $tracks 's/\t\tcase <-ctx\.Done\(\):\n\t\t\treturn\n\t\tcase <-closed:/\t\tcase <-closed:/'
+# A stream with a malformed object is left open.
+bug malformedStreamKept - $tracks 's/\t\t\tif errors\.Is\(err, session\.ErrMalformedTrack\) \{\n\t\t\t\ts\.Cancel\(moqt\.StreamResetMalformedTrack\)\n\t\t\t\}\n//'
+# A relay that stops waits the GOAWAY timeout for the sessions of its
+# node's processes.
+bug stopWaitsOwnSessions - $mesh 's/\t\tcase <-s\.stopping:\n\t\t\t_ = sess\.Close/\t\tcase <-make(chan struct{}):\n\t\t\t_ = sess.Close/'
+
+# I16
+# A watch is told the suffix of a namespace for the namespace.
+bug watchPrefixLost - $tracks 's/Namespace: slices\.Concat\(prefix, m\.TrackNamespaceSuffix\)\}\)/Namespace: m.TrackNamespaceSuffix})/'
+# A watch is told of no namespace's end.
+bug watchDoneLost - $tracks 's/\t\tcase \*message\.NamespaceDone:\n[^\n]*\n//'
+# A watch the relay's stop ends is taken for one its process ended.
+bug watchEndsQuiet - $tracks 's/\t\t\t\treturn downReason\(r\.m\.stopping, "watch", cmp\.Or\(sess\.Err\(\), err\)\)\n/\t\t\t\treturn nil\n/'
+# A watch that ends leaves its session open.
+bug watchSessionLeaks - $tracks 's/\t\tended := context\.AfterFunc\(ctx, end\)\n\t\tdefer ended\(\)\n\t\tdefer end\(\)\n//'
+# A Watch that fails to spawn leaves its session open.
+bug watchSpawnLeaks - $tracks 's/\tif err != nil \{\n\t\tend\(\)\n\t\treturn Watch\{\}, fmt\.Errorf\("moq: watch %v: %w", prefix, err\)\n\t\}\n\treturn Watch\{From/\treturn Watch{From/'
+# Watches share the node's own session.
+bug watchesShareSession - $tracks 's/\tsess, err := r\.m\.relay\.Connect\(context\.Background\(\)\)\n\tif err != nil \{\n\t\treturn Watch\{\}/\to, err := r.self()\n\tif err != nil {\n\t\treturn Watch{}/; s/\tr\.m\.local\(sess\)\n\tend := func\(\) \{ _ = sess\.Close/\tsess := o.sess\n\tend := func() { _ = sess.Close/'
+
+# I17
+# A namespace of too many fields goes to the relay.
+bug fieldsUnchecked - $tracks 's/\tcase len\(ns\) > wire\.MaxTrackNamespaceFields:\n\t\treturn[^\n]*\n//'
+# A namespace with an empty field goes to the relay.
+bug emptyFieldsUnchecked - $tracks 's/\tcase slices\.ContainsFunc\(ns, func\(f \[\]byte\) bool \{ return len\(f\) == 0 \}\):/\tcase false:/'
+# A name too long goes to the relay.
+bug lengthUnchecked - $tracks 's/\tcase ns\.ByteLen\(\)\+len\(name\) > wire\.MaxFullTrackNameBytes:\n\t\treturn[^\n]*\n//'
+# A process of another node is served.
+bug otherNodeServed - $tracks 's/\tif n != r\.m\.n \{/\tif false {/'
+# A process whose mailbox refuses objects subscribes.
+bug typeUnchecked - $tracks 's/\tif !reflect\.TypeFor\[\*moqv1\.Object\]\(\)/\tif false \&\& !reflect.TypeFor[*moqv1.Object]()/'
+# A process whose mailbox refuses what a watch sends watches.
+bug watchTypeUnchecked - $tracks 's/\tif !reflect\.TypeFor\[\*moqv1\.Announced\]\(\)/\tif false \&\& !reflect.TypeFor[*moqv1.Announced]()/'
 
 [ "$mode" != list ] || exit 0
 bugs=${BUGS:-}

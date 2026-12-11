@@ -1,5 +1,61 @@
 # Changes
 
+## v0.4.1 (2026-12-11)
+
+Tracks from processes: a process of a node publishes a track, subscribes
+to one, and watches namespaces through the node's relay. A track goes with
+the process that publishes it, objects come to the subscriber's mailbox,
+and a Down is the track's end. v0.4.1 only adds, to the API and to
+`braid.moq.v1`: nothing of v0.4.0 changes. It requires proc v0.4.1, and
+moq-go's `draft-22` at ece16cd, which implements
+draft-ietf-moq-transport-22.
+
+### Added
+
+- `Track` and `Namespace` name a track.
+- `Relay.Publish` publishes a track for a process, which ends when the
+  process does. While it is open, the node also publishes the track's
+  namespace, so that other nodes reach the track. The process writes
+  objects with moq-go's `Publication`.
+- `Relay.Subscribe` sends a process each object of a track published at
+  any node, as a `*moqv1.Object`, and then a Down at the track's end. The
+  Down is normal for `TRACK_ENDED`, and `ReasonRelayStopped` when the
+  node's relay stopped: a relay that stops ends its node's subscriptions
+  and watches at once, not after its GOAWAY timeout. Otherwise it says
+  what ended the subscription.
+  `Subscription.Cancel` ends it with no Down.
+- `Relay.Watch` sends a process a `*moqv1.Announced` for each namespace
+  under a prefix that any node publishes, and for its end. `Watch.Cancel`
+  ends it.
+- `Publish`, `Subscribe` and `Watch` refuse, and send nothing, for a name
+  moq-go cannot carry, a process of another node, or a mailbox that cannot
+  take what it would be sent.
+- `braid.moq.v1`'s `Object` and `Announced`.
+
+### Changed in moq-go
+
+- `relay`: the relay holds its subscribers' `PUBLISH_DONE` until it has
+  forwarded the streams the upstream's `PUBLISH_DONE` counts, 5 s at most
+  (§9.9): until each subscriber's stream for them is opened, so a
+  subscriber that does not read holds back no other. It used to end them
+  at once, and the streams still coming were lost. Upstreams that share a
+  Track Alias are not waited for, a track bound again to the alias its
+  ended subscription held included: their streams cannot be told apart
+  (§3.1.3). Nor is a Stream Count the publisher could not set.
+- `session`: `Session.HoldInboundTrackAlias` keeps a released Track Alias
+  routable for the streams still coming. A registration of another track
+  meanwhile binds it anew (`InboundTrack.Binding`), without
+  `DUPLICATE_TRACK_ALIAS`; one of the same track shares its binding.
+
+### Known issues
+
+- A stream that a relay counts but resets before its header holds a
+  subscriber's Down back by 5 s at each relay, and 5 s at the subscriber.
+- moq-go's relay closes a client's session that sends a name its parser
+  refuses (§8.7). moq refuses such a name before it is sent.
+- moq-go's relay drops a subgroup when the subscriber's session has no
+  stream credit left, rather than waiting for credit.
+
 ## v0.4.0 (2026-12-10)
 
 The first release of `braid.services/moq`: Media over QUIC for

@@ -1,2 +1,2 @@
 go test fuzz v1
-[]byte("09!Z!Z7\r\x15\v%")
+[]byte("0\x0c!\x00!\x007\x0d\x15\x0b%")

@@ -76,6 +76,64 @@ namespaces and tracks, and its `Endpoint`. A node that publishes to other
 nodes needs a `Listener` and an `Endpoint` they reach; a node with neither
 serves its own program, and dials out.
 
+## Tracks from processes
+
+A process of a node publishes, subscribes and watches through the node's
+relay, on proc's terms: a track goes with the process that publishes it,
+objects come to the subscriber's mailbox, and a Down says the track ended.
+
+```go
+t := moq.Track{Namespace: moq.Namespace("room", "42"), Name: "audio"}
+
+// at one node: p's track, which ends when p does; moq-go's Publication
+// writes the objects
+pub, err := r.Publish(ctx, p, t)
+sg, err := pub.OpenSubgroup(message.SubgroupHeader{SubgroupIDMode: message.SubgroupIDExplicit})
+err = sg.WriteObjectAt(0, &message.SubgroupObject{Payload: frame})
+err = sg.Close()
+
+// at any node: each object comes to q, then the Down
+sub, err := r2.Subscribe(ctx, q, t)
+for {
+	m, err := q.Receive()
+	if err != nil {
+		return err
+	}
+	if obj, ok := m.Body.(*moqv1.Object); ok {
+		play(obj.Payload)
+	}
+	if m.Down != nil && m.Down.Ref == sub.Ref {
+		return nil // the track ended; m.Down.Reason says how
+	}
+}
+```
+
+- `Publish` also publishes the track's namespace while the publication is
+  open, so that other nodes reach the track. The publication ends with
+  `Close`, `Done`, or its process, with `PUBLISH_DONE` `TRACK_ENDED`.
+  While the relay pauses a track nobody watches, `OpenSubgroup` and
+  `SendDatagram` fail with `session.ErrForwardPaused`.
+- `Subscribe` sends each object of the track's streams as a
+  `*moqv1.Object`, in order within a subgroup, and each of its datagrams
+  that reaches the node once the subscription runs. One that a full
+  mailbox refuses (`proc.WithMailboxLimit`) is missed, with no Down. The
+  Down with `sub.Ref` comes after the last object. Its reason is normal
+  for `TRACK_ENDED`, `moq.ReasonRelayStopped` when the node's relay
+  stopped, names the code of any other `PUBLISH_DONE`, and otherwise says
+  what ended the node's session or the subscription. After
+  `sub.Cancel(q)` no Down comes.
+- `Watch` sends a `*moqv1.Announced` for each namespace under a prefix
+  that any node publishes, then for its end (`Done`). Each watch has a
+  session of its own.
+- A name moq-go cannot carry is refused before it is sent: more than 32
+  namespace fields, an empty field, or more than 4096 bytes. So is a
+  process of another node, or one whose mailbox cannot take what it would
+  be sent.
+
+Each subscriber gets a copy of each object. With one subscriber, 50 audio
+frames of 160 bytes take 1.9 µs an object, against `Connect`'s 1.7 to 1.9
+µs. A program that must not pay for the copy uses `Connect`.
+
 ## Peers
 
 Each node keeps a copy of every relay's advertisements, its own and the
@@ -108,7 +166,8 @@ connection ends.
 A relay that stops, asked to exit or with its node, withdraws its
 advertisements and sends the other nodes the withdrawal, then sends its
 clients GOAWAY and waits `Config.Relay.GoawayTimeout` for its sessions to
-go.
+go. The publications, subscriptions and watches of its node's processes
+end at once.
 
 ## Trust between relays
 
@@ -154,10 +213,10 @@ peer's state under `peer <node>`: `syncing`, `synced`, `absent` or
 Each promise has a test, on a `proctest` cluster whose relays dial each
 other over in-memory connections, in a `synctest` bubble. moq-go's
 `DiscoveryStore` contract suite runs against moq's store. A fuzz target
-partitions, kills and restarts nodes and relays under sessions that
-publish and subscribe, and checks every node's copy, every watch, that
-objects reach subscribers at other nodes, and that relays never ask each
-other without end. `scripts/bugs.sh` puts
+partitions, kills and restarts nodes and relays under sessions and
+processes that publish, subscribe and watch, and checks every node's
+copy, every watch, that objects reach subscribers at other nodes, and that
+relays never ask each other without end. `scripts/bugs.sh` puts
 known bugs back, one at a time, and each must fail a test.
 
 [docs/DESIGN.md](docs/DESIGN.md) says why it works as it does, and

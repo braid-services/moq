@@ -11,8 +11,7 @@ node runs a relay in a process, and the relays of a cluster serve each
 other's tracks.
 
 What it promises, and the tests that hold it to that, are in
-[INVARIANTS.md](INVARIANTS.md). [PLAN.md](../PLAN.md) records the decisions
-(D1 to D17) this file explains.
+[INVARIANTS.md](INVARIANTS.md).
 
 ```go
 r, err := moq.Start(node, moq.Config{
@@ -34,12 +33,12 @@ up the next; datagrams; priorities; and congestion control the receiver
 feels. QUIC gives all of these, and MoQT is built on it. So the relays dial
 each other over QUIC, with `Config.Dial`, and speak MoQT as moq-go's relay
 speaks it to any upstream. proc carries only what tells a relay where a
-track is: each relay's advertisements, and the endpoint it listens at
-(D4). A node whose tracks other nodes serve needs a `Listener` and an
+track is: each relay's advertisements, and the endpoint it listens at.
+A node whose tracks other nodes serve needs a `Listener` and an
 `Endpoint` its peers reach. A node with neither serves its own program, and
 dials out.
 
-A payload is bytes, as in moq-go (D5). Messages between services, typed,
+A payload is bytes, as in moq-go. Messages between services, typed,
 travel through proc.
 
 ## A copy on every node, read under a lock
@@ -47,7 +46,7 @@ travel through proc.
 moq-go's registries call the store while holding their own locks:
 `PublishTrack` when a track gets its first publisher, `UnpublishNamespace`
 when a namespace loses its last. A store that waited on a peer there would
-stall the relay. So the store never waits (D9). `Publish*`, `Unpublish*`
+stall the relay. So the store never waits. `Publish*`, `Unpublish*`
 and `Withdraw` change the node's copy under a lock, record the change, and
 wake the moq process, which sends it. `Find*` and watches read the copy.
 
@@ -63,7 +62,7 @@ is eventually consistent. The node's own advertisements are in it when
 
 ## The mesh
 
-The relays mesh as groups' scopes do (D8), with a protocol of their own,
+The relays mesh as groups' scopes do, with a protocol of their own,
 `braid.moq.v1`. Each node's moq process reaches each other node's through a
 courier, a process of its own that alone waits on a dial or a send. The
 courier calls the other moq process by name (Hello), monitors the process
@@ -110,7 +109,7 @@ it. What follows is what moq adds.
 
 ### A Sync carries the endpoint
 
-A relay's endpoint travels in the first part of its Sync (D6), so it is
+A relay's endpoint travels in the first part of its Sync, so it is
 fenced as its advertisements are: the endpoint a node dials is the one its
 peer's last counted Sync gave, and any `Membership` serves, since nothing
 about relays is asked of it. A Sync with no endpoint is that of a relay no
@@ -141,11 +140,11 @@ over a newer courier still do.
 ## Addresses name the incarnation
 
 A relay's `RelayAddr` is its node's name and incarnation, as proc prints a
-`NodeID`: `a#2` (D6). moq takes it from the link a Sync came over, never
-from the message, so a node advertises for itself only (D10). The store
+`NodeID`: `a#2`. moq takes it from the link a Sync came over, never
+from the message, so a node advertises for itself only. The store
 refuses any other address from its own relay.
 
-The incarnation is in the address because of moq-go's upstream pool (D17).
+The incarnation is in the address because of moq-go's upstream pool.
 The pool keeps a session to a relay until its connection ends, whatever
 Discovery says after. A peer whose relay stops ends that connection with
 GOAWAY. A peer whose host crashes leaves it open until QUIC's idle timeout,
@@ -162,7 +161,7 @@ the older incarnations' relays. Their sessions end, and so do the
 subscriptions over them, and a new subscriber's relay finds the track
 anew. A dial that a newer incarnation overtakes is closed, and fails. A
 peer that is only unreachable keeps its connections: sessions already
-open go on (D10).
+open go on.
 
 The `Dialer` moq gives moq-go takes the endpoint from the peer's last Sync,
 if that Sync came from the incarnation the address names, and calls
@@ -174,7 +173,7 @@ another incarnation, is not dialed.
 
 No advertisement has a TTL or a lease. A peer's advertisements go when proc
 says its moq process ended or its node cannot be reached, when Membership
-says it is gone, or when a newer incarnation of it says hello (D10). A node
+says it is gone, or when a newer incarnation of it says hello. A node
 proc cannot reach is not resolved by new subscribers, even if its QUIC
 endpoint still answers. Sessions already open go on until their connection
 ends.
@@ -190,15 +189,86 @@ which ends its watches. `Node.Stop` waits for processes before it closes
 links, so the peers hear the withdrawal. If they do not, they drop the
 advertisements once the process has ended.
 
+## Tracks from processes
+
+`Publish`, `Subscribe` and `Watch` give a process of the node what
+`Connect` gives a program, on proc's terms: a track goes with its process,
+objects come to a mailbox, and a Down is a track's end.
+
+**One session for the node's processes.** `Publish` and `Subscribe` share
+one session of the node's own with its relay. It starts with the first
+call, and again with the next once it ended, so that a session the relay
+closed does not end the node's tracks for good. A session for each call
+would cost a SETUP each. The session sorts objects by Track Alias: streams through moq-go's
+demux, datagrams by `own.route`. The namespaces that publications hold
+are published from this session, so the relay sends it a `SUBSCRIBE` for
+any track of them. It declines one, `DOES_NOT_EXIST`, for a track no
+publication has.
+
+**A watch has a session of its own.** moq-go's relay refuses a
+`SUBSCRIBE_NAMESPACE` whose prefix overlaps another of the same session's
+(`PREFIX_OVERLAP`). Two processes of a node may watch overlapping
+prefixes, so each watch connects its own session, which ends with it.
+
+**The node's sessions end as the relay stops.** moq-go's relay stops with
+`GOAWAY`, then waits `GoawayTimeout` for its sessions to go. A program
+that heeds `GOAWAY` reconnects elsewhere; the node's own session and the
+watches' have nowhere to go, so moq closes them as the relay begins to
+stop, and the stop does not wait the timeout for them.
+
+**A publication is held by its process.** `Publish` adds three things to
+moq-go's: the publication ends when its process does; it holds the
+track's namespace, counted, so the namespace goes with its last
+publication; and a goroutine serves its Broker. moq-go's relay pauses a
+track nobody watches with a `REQUEST_UPDATE`, and waits for the answer
+holding the track's forward lock: an update left unanswered would stall
+the track. The process writes objects with moq-go's `Publication`, as a
+program with `Connect` does.
+
+**A subscription is a process.** Objects come to the subscriber from a
+process the subscription spawns on the relay's node. The subscriber
+monitors it before it runs, so the track's end is that process's Down.
+proc's I02 puts a Down after the process's last message, so it comes after
+the last object. Each object is a `*moqv1.Object` of its own, sent as any
+message: one that a full mailbox refuses is missed, as a pubsub event is,
+and the subscription goes on. `BenchmarkAudio` sends 50 frames of 160
+bytes. With one subscriber an object takes 1.9 µs, against `Connect`'s
+1.7 to 1.9. With eight it takes 746 ns, against 577 to 616, with one
+allocation more for each object a subscriber receives. `Connect` stays for
+a program that must not pay for the copy.
+
+**The Down comes after every object.** A relay sends `PUBLISH_DONE` on the
+request stream, and the streams it counts arrive on their own: it "is
+likely to arrive at the receiver before late-arriving objects, and often
+even late-opening streams" (§9.9). So at `PUBLISH_DONE` the subscription's
+process waits until the streams it counts have come and each has been
+read to its end, then for its sends, and only then ends. moq-go's relay
+holds its own subscribers' `PUBLISH_DONE` the same way. Each waits 5 s at
+most: a stream reset before its header never comes, and it holds the Down
+back that long at each relay and at the subscriber.
+
+**A malformed object goes no further.** moq-go's relay ends a track whose
+object is malformed (§12.1) and does not forward the object. Should the
+node's session read one anyway, the datagram is dropped and the stream
+cancelled, and the session goes on: it is every process's.
+
+**A name moq-go cannot carry is refused here.** moq-go's parser refuses a
+namespace of more than 32 fields, an empty field, or more than 4096 bytes
+in all (§8.7), and its relay closes the session that sends one. On the
+node's shared session, that would end every subscription of the node's
+processes. So `Publish`, `Subscribe` and `Watch` check the name first, and
+the process's node and its mailbox's type, and send nothing when a check
+fails.
+
 ## What is moq-go's
 
 moq leaves the relay to moq-go, and changes moq-go where it needs something
-of it (D3):
+of it:
 - **Routing by namespace.** moq-go's upstream pool resolves a track's
   relay with `FindNamespace`, so a publisher whose tracks other nodes
-  reach also publishes their namespace (D16). A relay advertises a
+  reach also publishes their namespace. A relay advertises a
   namespace only for a `PUBLISH_NAMESPACE` of its own sessions, so no
-  subscription loops through a third relay (D14).
+  subscription loops through a third relay.
 - **Peer relays.** Two relays that both advertise a namespace take each
   other for publishers of its tracks: "Relays MUST send SUBSCRIBE messages
   to all matching publishers" (§7.6), and moq-go detects no loop, so a
@@ -206,7 +276,7 @@ of it (D3):
   without end. moq marks each session a relay dials to another node's
   with an AUTHORIZATION TOKEN of Token Type 0, which is "negotiated
   out-of-band" (§8.9) and so needs no registration, and takes a session
-  that carries one for a peer relay's (`relay.Config.PeerRelay`, D21).
+  that carries one for a peer relay's (`relay.Config.PeerRelay`).
   moq-go serves a peer relay's `SUBSCRIBE`, `TRACK_STATUS` and `FETCH`
   from the relay's own publishers only, so a request goes one hop, from
   the subscriber's relay to the publisher's. A client that sends the token
@@ -220,11 +290,17 @@ of it (D3):
   session that publishes a namespace and never answers a `SUBSCRIBE` holds
   the request until the session ends, and with it the upstream
   subscriptions the relay got meanwhile.
-- **A SETUP that never comes.** `relay.Stop` waits for each connection
-  it accepted to finish its SETUP. One whose peer never sends it holds
-  the `moq` process's stop until QUIC's idle timeout ends the connection.
+- **A SETUP that never comes.** `relay.Stop` gives a connection still
+  awaiting its SETUP `relay.Config.GoawayTimeout` to send it, so a peer
+  that crashed before it does not hold the `moq` process's stop.
+- **Late streams.** An upstream's `PUBLISH_DONE` can come before the
+  streams it counts. moq-go's relay holds its subscribers' `PUBLISH_DONE`
+  until it has forwarded them, 5 s at most, so that they arrive.
+- **A name the parser refuses.** moq-go's relay closes a session that
+  sends one. moq refuses such a name before it is sent (see Tracks from
+  processes).
 - **Authorization.** A session from a peer relay is served as a client's
-  is, and judged by `relay.Config.Authorizer` (Q2). moq adds nothing:
+  is, and judged by `relay.Config.Authorizer`. moq adds nothing:
   `Dial`'s TLS, or a token a dialing relay sends in
   `relay.Config.UpstreamSessionOptions`, proves the peer to the
   application's `Authorizer`.
@@ -243,7 +319,5 @@ under `peer <node>`: `syncing`, `synced`, `absent` or `unreachable`.
 
 ## What is left open
 
-- Part 2: tracks a process publishes and subscribes to, with ownership by
-  the process ([PLAN.md](../PLAN.md), Phase 5).
 - An `Authorizer` that asks a process, OpenTelemetry metrics from
   `relay.Metrics`, and a `Listener` built by moq.
