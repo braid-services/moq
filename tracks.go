@@ -260,22 +260,28 @@ func (r *Relay) Publish[M proto.Message](ctx context.Context, p *proc.Process[M]
 	// The relay's REQUEST_UPDATEs, FORWARD among them, are answered until
 	// the publication ends: the relay waits for each answer. The Broker
 	// exists before Publish returns, so that PUBLISH_DONE goes through its
-	// write lock, not alongside an answer.
+	// write lock, not alongside an answer. The namespace is held until
+	// Serve returns.
 	b := pub.Broker()
 	serving, unserve := context.WithCancel(context.Background())
-	go func() { _ = b.Serve(serving, nil) }()
+	go func() {
+		_ = b.Serve(serving, nil)
+		release()
+	}()
 	stop := context.AfterFunc(p.Context(), func() {
 		_ = pub.Done(moqt.PublishDoneTrackEnded, "moq: its process ended")
 		unserve()
-		release()
 	})
-	return &Publication{Publication: pub, end: func() { stop(); unserve(); release() }}, nil
+	return &Publication{Publication: pub, end: func() { stop(); unserve() }}, nil
 }
 
 // Subscription is a process's subscription to a track.
 type Subscription struct {
 	// From is the subscription's process, of the subscriber's node: it
 	// sends the subscriber each object of the track as a *moqv1.Object.
+	// As its node stops, it exits with proc.ReasonShutdown, normal or
+	// ReasonRelayStopped, as the stop reaches it, its subscriber or the
+	// relay first.
 	From proc.PID
 	// Ref is the subscriber's monitor of From. The Down with Ref comes
 	// after the last object: its reason is normal when the publisher ended
@@ -330,11 +336,16 @@ func (r *Relay) Subscribe[M proto.Message](ctx context.Context, p *proc.Process[
 
 // spawnFor spawns the process that run is, on the relay's node, for p,
 // which monitors it from before it runs. run's ctx ends when p does, when
-// stop is called, when the process is asked to exit, with that reason, or
-// once run returned.
+// stop is called, when the process is asked to exit or its node stops, or
+// once run returned. A process asked to exit exits with that reason, and
+// one whose context its node's stop ended with proc.ReasonShutdown,
+// whatever run returns.
 func (r *Relay) spawnFor[M proto.Message](p *proc.Process[M], run func(ctx context.Context, fp *proc.Process[proto.Message]) error) (proc.PID, proc.Ref, func(), error) {
-	ctx, stop := context.WithCancel(p.Context())
-	gate := make(chan struct{})
+	var (
+		ctx  context.Context
+		stop context.CancelFunc
+	)
+	gate := make(chan struct{}) // ctx and stop are set once it is closed
 	a, err := spawn(r.m.n, func(fp *proc.Process[proto.Message]) error {
 		<-gate
 		defer stop()
@@ -342,14 +353,14 @@ func (r *Relay) spawnFor[M proto.Message](p *proc.Process[M], run func(ctx conte
 		defer unlink()
 		err := run(ctx, fp)
 		if fp.Context().Err() != nil {
-			return context.Cause(fp.Context())
+			return context.Cause(fp.Context()) // an *ExitError, or the node's stop
 		}
 		return err
 	})
 	if err != nil {
-		stop()
 		return proc.PID{}, proc.Ref{}, nil, err
 	}
+	ctx, stop = context.WithCancel(p.Context())
 	ref := p.Monitor(a.PID())
 	close(gate)
 	return a.PID(), ref, stop, nil
@@ -445,8 +456,7 @@ func (f *feed) take(s *session.IncomingSubgroupStream) {
 		return
 	}
 	f.streams[s] = true
-	f.seen.Add(1)
-	f.note()
+	f.seen.Add(1) // drain hears of it once it ends: a stream open keeps it pending
 	f.sends.Go(func() {
 		defer f.ended(s)
 		for {
@@ -510,7 +520,9 @@ func (f *feed) pending(count uint64) bool {
 type Watch struct {
 	// From is the watch's process, of the watcher's node: it sends the
 	// watcher a *moqv1.Announced for each namespace under the prefix
-	// published at a node's relay, and for its end.
+	// published at a node's relay, and for its end. As its node stops, it
+	// exits with proc.ReasonShutdown, normal or ReasonRelayStopped, as the
+	// stop reaches it, its watcher or the relay first.
 	From proc.PID
 	// Ref is the watcher's monitor of From. The Down with Ref comes after
 	// the last Announced: its reason is ReasonRelayStopped when the node's

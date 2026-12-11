@@ -437,7 +437,7 @@ bug spaceKept - $tracks 's/\t\t\tdelete\(o\.spaces, key\)\n\t\t\t_ = s\.pub\.Clo
 bug failedPublishHolds - $tracks 's/\tif err != nil \{\n\t\trelease\(\)\n/\tif err != nil {\n/'
 # A publication's Broker is not served: the relay's REQUEST_UPDATEs go
 # unanswered.
-bug brokerUnserved - $tracks 's/\tgo func\(\) \{ _ = b\.Serve\(serving, nil\) \}\(\)\n/\t_, _ = b, serving\n/'
+bug brokerUnserved - $tracks 's/\t\t_ = b\.Serve\(serving, nil\)\n/\t\t_ = b\n\t\t<-serving.Done()\n/'
 # The node's session that Publish and Subscribe share is not started anew
 # once it ended.
 bug ownOnce - $tracks 's/\t\tcase <-r\.o\.sess\.Done\(\):/\t\tcase <-make(chan struct{}):/'
@@ -472,7 +472,7 @@ bug cancelKeepsDown - $tracks 's/\tp\.Demonitor\(s\.Ref\)\n\ts\.stop\(\)/\ts.sto
 # Cancel leaves the subscription running.
 bug cancelKeepsFeed - $tracks 's/\tp\.Demonitor\(s\.Ref\)\n\ts\.stop\(\)/\tp.Demonitor(s.Ref)/'
 # A subscription or a watch outlives its process.
-bug feedOutlivesSubscriber - $tracks 's/ctx, stop := context\.WithCancel\(p\.Context\(\)\)/ctx, stop := context.WithCancel(context.Background())/'
+bug feedOutlivesSubscriber - $tracks 's/ctx, stop = context\.WithCancel\(p\.Context\(\)\)/ctx, stop = context.WithCancel(context.Background())/'
 # A stream handed over as the subscription ends is read.
 bug lateStreamRead - $tracks 's/\tif f\.over \{\n\t\ts\.Cancel\(moqt\.StreamResetCancelled\)\n\t\treturn\n\t\}\n//'
 # A subscription that ends leaves its streams open.

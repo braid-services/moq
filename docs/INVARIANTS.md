@@ -297,11 +297,12 @@ with the next of them once it ended.
 
 - **Enforced by:** `Publish`, whose `context.AfterFunc` on the process's
   context ends the publication, and which serves its Broker until it
-  ends; `own.hold`, which counts each namespace's publications;
+  ends, then releases its namespace; `own.hold`, which counts each
+  namespace's publications;
   `own.decline`; `Relay.self`, which starts the own session again once
   it is done
 - **Builds on:** moq-go's `session.Publication` and its Broker
-- **Guards:** TestOwnSessionAnew, TestPausedPublication, TestPublicationEndsWithItsProcess, TestPublicationsHoldTheirNamespace, TestRequestsFail
+- **Guards:** TestOwnSessionAnew, TestPausedPublication, TestPublicationEndsWithItsProcess, TestPublicationsHoldTheirNamespace, TestPublishDoneCode, TestRequestsFail
 - **Broken on purpose:** `pubOutlivesProcess` (a publication outlives its process): TestPublicationEndsWithItsProcess. `spaceReleasedEarly` (a namespace is unpublished when any publication of it ends): TestPublicationsHoldTheirNamespace. `spaceKept` (a namespace stays published after its last publication ends): TestPublicationEndsWithItsProcess, TestPublicationsHoldTheirNamespace, TestRequestsFail, and 2 others. `failedPublishHolds` (a Publish that fails keeps its namespace published): TestRequestsFail. `brokerUnserved` (a publication's Broker is not served: the relay's REQUEST_UPDATEs go unanswered): TestPausedPublication. `ownOnce` (the node's session that Publish and Subscribe share is not started anew once it ended): TestOwnSessionAnew.
 
 ## I14 A subscriber gets each object, then the Down
@@ -331,7 +332,7 @@ request ended otherwise.
 - **Builds on:** proc's I01 (per-sender order) and I02 (a process's last
   message comes before its Down); moq-go's relay, which forwards the
   streams an upstream's `PUBLISH_DONE` counts before its own
-- **Guards:** FuzzRelays, TestDrain, TestFeedReason, TestFeedStop, TestMalformedDatagram, TestMalformedStream
+- **Guards:** FuzzRelays, TestDrain, TestFeedReason, TestFeedStop, TestMalformedDatagram, TestMalformedStream, TestTakeAfterStop
 - **Broken on purpose:** `objectsUnsent` (a subscriber is sent no object of a stream): TestMalformedStream, and 4 others; FuzzRelays (Delivered, 3 s). `datagramsUnrouted` (a datagram goes to no subscriber): TestMalformedDatagram, and 1 other. `drainSkipped` (a PUBLISH_DONE ends a subscription before the streams it counts): TestFeedReason, and 1 other. `drainUnbounded` (a stream the relay counts but never sends holds the Down back for good): TestDrain. `openStreamsIgnored` (a stream still read does not hold the Down back): TestDrain. `doneReasonLost` (the Down of a PUBLISH_DONE other than TRACK_ENDED is normal): TestFeedReason, and 1 other. `sessionEndTakenForStop` (a subscription its session's end ends is taken for one the relay's stop ended): TestFeedReason, and 1 other. `stopReasonLost` (a subscription the relay's stop ends is taken for one its publisher ended): TestFeedReason. `sendsUnawaited` (the Down can come before objects still being sent): TestFeedStop. `malformedDatagramEnds` (a malformed datagram ends the routing of every datagram): TestMalformedDatagram.
 
 ## I15 A subscription ends with its process, Cancel or the relay, and leaves nothing
@@ -343,19 +344,24 @@ After `Cancel` no Down with its `Ref` is received, not even one in the
 mailbox already. A subscription that waits for its track's last streams
 still ends at once with its subscriber or `Cancel`. A relay that stops
 ends its node's subscriptions and watches at once, not after its GOAWAY
-timeout. A `Subscribe` that fails leaves nothing, and no Down.
+timeout. The process of a subscription or a watch exits with the reason
+it is asked to exit with. As its node stops, it exits with `shutdown`,
+`normal` or `ReasonRelayStopped`, as the stop reaches it, its
+subscriber or the relay first: proc cancels a node's processes one by
+one. A `Subscribe` that fails leaves nothing, and no Down.
 
 - **Enforced by:** `spawnFor`, whose process's context ends with the
   subscriber's or the process, and which monitors it before it runs;
   `Subscription.Cancel`,
   which demonitors, then stops it; `feed.run`, which retires its alias,
-  cancels its streams and closes its `SUBSCRIBE`; `feed.take`'s `over`;
+  drops its datagrams' route, cancels its streams and closes its
+  `SUBSCRIBE`; `feed.take`'s `over`;
   `Subscribe`, which retires the alias and closes the `SUBSCRIBE` of a
   process that failed to spawn; `mesh.local`, which closes the node's own session and each
   watch's as the relay begins to stop
 - **Builds on:** proc's I21 (a monitor fires once, when it is due) and
   I37 (no Down is received once demonitored)
-- **Guards:** TestCancelOpenStream, TestDrain, TestLateStream, TestMalformedStream, TestSpawnFails, TestSpawnFailsDropsStreams, TestSpawnForEnds, TestStopEndsOwnSessions, TestSubscriptionCancel, TestSubscriptionEndsWithItsProcess
+- **Guards:** TestCancelOpenStream, TestDrain, TestFeedEnds, TestFromEndsWithItsNode, TestLateStream, TestMalformedStream, TestSpawnFails, TestSpawnFailsDropsStreams, TestSpawnForEnds, TestSpawnForGates, TestSpawnForShutsDown, TestStopEndsOwnSessions, TestSubscriptionCancel, TestSubscriptionEndsWithItsProcess, TestTakeAfterStop
 - **Broken on purpose:** `cancelKeepsDown` (cancel leaves the Down to come): TestSubscriptionCancel. `cancelKeepsFeed` (cancel leaves the subscription running): TestSubscriptionCancel. `feedOutlivesSubscriber` (a subscription or a watch outlives its process): TestSubscriptionEndsWithItsProcess. `lateStreamRead` (a stream handed over as the subscription ends is read): TestLateStream. `openStreamsKept` (a subscription that ends leaves its streams open): TestCancelOpenStream. `subscriptionKept` (a subscription that ends leaves its SUBSCRIBE open): TestCancelOpenStream, TestSubscriptionCancel, TestSubscriptionEndsWithItsProcess, and 1 other. `subscribeLeaks` (a Subscribe whose process fails to spawn leaves its SUBSCRIBE open): TestSpawnFails. `spawnFailKeepsAlias` (a Subscribe whose process fails to spawn leaves the streams sent for it held at the node): TestSpawnFailsDropsStreams. `spawnForKeepsContext` (a subscription that ends leaves its context on its subscriber's): TestSpawnForEnds. `drainOutlivesSubscriber` (a subscription its process ends while it drains waits out the streams): TestDrain. `malformedStreamKept` (a stream with a malformed object is left open): TestMalformedStream. `stopWaitsOwnSessions` (a relay that stops waits the GOAWAY timeout for the sessions of its node's processes): TestStopEndsOwnSessions.
 
 ## I16 A watch hears each namespace under its prefix, and its end

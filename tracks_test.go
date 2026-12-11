@@ -183,8 +183,11 @@ func TestPublicationsHoldTheirNamespace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, rs := cluster(t)
 		_, one := publisher(t, c.Node("a"), rs["a"], cam)
+		synctest.Wait()
+		sessions := inspect(t, c.Node("a"), rs["a"])["sessions"]
 		_, two := publisher(t, c.Node("a"), rs["a"], moq.Track{Namespace: ns("video"), Name: "cam2"})
 		synctest.Wait()
+		is(t, "a's relay's sessions, the node's own shared", inspect(t, c.Node("a"), rs["a"])["sessions"], sessions)
 		advertised(t, rs["b"], "a /video", "a /video cam1 ", "a /video cam2 ")
 		if err := one.Close(); err != nil {
 			t.Fatal(err)
@@ -357,12 +360,14 @@ func TestSubscriptionEndsWithTheRelay(t *testing.T) {
 	})
 }
 
-// Cancel ends a watch with no Down, and its session with it.
+// Cancel ends a watch with no Down of its Ref, and its session with it:
+// w.From exits normal, as another monitor hears.
 // Guards I16.
 func TestWatchCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, rs := cluster(t)
 		sessions := inspect(t, c.Node("b"), rs["b"])["sessions"]
+		first := make(chan string, 1)
 		_, got := hear(t, c.Node("b"), func(p *proc.Process[proto.Message]) error {
 			w, err := rs["b"].Watch(t.Context(), p, ns("video"))
 			if err != nil {
@@ -372,12 +377,15 @@ func TestWatchCancel(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			first <- spaceString(m.Body.(*moqv1.Announced).Namespace)
+			p.Monitor(w.From)
 			w.Cancel(p)
-			return errors.New(spaceString(m.Body.(*moqv1.Announced).Namespace))
+			return nil
 		})
 		synctest.Wait()
 		_, pub := publisher(t, c.Node("a"), rs["a"], cam)
-		is(t, "b's watch", next(t, got), "error /video")
+		is(t, "b's watch", <-first, "/video")
+		is(t, "the watch's exit, to another monitor", next(t, got), "down normal")
 		synctest.Wait()
 		if err := pub.Close(); err != nil {
 			t.Fatal(err)
@@ -389,6 +397,43 @@ func TestWatchCancel(t *testing.T) {
 		default:
 		}
 		is(t, "b's relay's sessions", inspect(t, c.Node("b"), rs["b"])["sessions"], sessions)
+	})
+}
+
+// The processes of a node's subscriptions and watches end as it stops,
+// with a reason of the stop's, as monitors at another node hear.
+// Guards I15.
+func TestFromEndsWithItsNode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _, rs := cluster(t)
+		publisher(t, c.Node("a"), rs["a"], cam)
+		synctest.Wait()
+		_, _, subs := subscriber(t, c.Node("b"), rs["b"], cam)
+		watches := make(chan proc.PID, 1)
+		hear(t, c.Node("b"), func(p *proc.Process[proto.Message]) error {
+			w, err := rs["b"].Watch(t.Context(), p, ns("video"))
+			if err != nil {
+				return err
+			}
+			watches <- w.From
+			return nil
+		})
+		heard := map[string]<-chan string{}
+		for what, from := range map[string]proc.PID{"subscription": (<-subs).From, "watch": <-watches} {
+			_, heard[what] = hear(t, c.Node("c"), func(p *proc.Process[proto.Message]) error {
+				p.Monitor(from)
+				return nil
+			})
+		}
+		synctest.Wait()
+		c.Stop("b")
+		for what, got := range heard {
+			switch line := next(t, got); line {
+			case "down " + proc.ReasonShutdown, "down " + proc.ReasonNormal, "down " + moq.ReasonRelayStopped:
+			default:
+				t.Errorf("the exit of b's %s, at c: %s", what, line)
+			}
+		}
 	})
 }
 
@@ -447,32 +492,42 @@ func TestNamesRefused(t *testing.T) {
 		for i := range many {
 			many[i] = "x"
 		}
-		for _, tr := range []moq.Track{
-			{Namespace: ns(many...), Name: "x"},
-			{Namespace: ns("video", ""), Name: "x"},
-			{Namespace: ns("video"), Name: strings.Repeat("n", 4092)},
-		} {
-			if err := try(t, a, func(p *proc.Process[proto.Message]) error {
-				_, err := rs["a"].Publish(t.Context(), p, tr)
-				return err
-			}); err == nil {
-				t.Errorf("publish %.40v: no error", tr)
-			}
-			if err := try(t, a, func(p *proc.Process[proto.Message]) error {
-				_, err := rs["a"].Subscribe(t.Context(), p, tr)
-				return err
-			}); err == nil {
-				t.Errorf("subscribe to %.40v: no error", tr)
-			}
-			if err := try(t, a, func(p *proc.Process[proto.Message]) error {
-				_, err := rs["a"].Watch(t.Context(), p, tr.Namespace)
-				return err
-			}); err == nil && tr.Name == "x" {
-				t.Errorf("watch %.40v: no error", tr.Namespace)
+		refused := func(what string, err error, why string) {
+			t.Helper()
+			if err == nil || !strings.HasSuffix(err.Error(), ": "+why) {
+				t.Errorf("%s: %v, want it refused: %s", what, err, why)
 			}
 		}
-		_, long := publisher(t, a, rs["a"], moq.Track{Namespace: ns("video"), Name: strings.Repeat("n", 4091)})
-		_ = long.Close()
+		for _, tc := range []struct {
+			tr  moq.Track
+			why string
+		}{
+			{moq.Track{Namespace: ns(many...), Name: "x"}, "33 namespace fields, max 32"},
+			{moq.Track{Namespace: ns("video", ""), Name: "x"}, "an empty namespace field"},
+			{moq.Track{Namespace: ns("video"), Name: strings.Repeat("n", 4092)}, "4097 bytes, max 4096"},
+		} {
+			refused(fmt.Sprintf("publish %.40v", tc.tr), try(t, a, func(p *proc.Process[proto.Message]) error {
+				_, err := rs["a"].Publish(t.Context(), p, tc.tr)
+				return err
+			}), tc.why)
+			refused(fmt.Sprintf("subscribe to %.40v", tc.tr), try(t, a, func(p *proc.Process[proto.Message]) error {
+				_, err := rs["a"].Subscribe(t.Context(), p, tc.tr)
+				return err
+			}), tc.why)
+			if tc.tr.Name == "x" {
+				refused(fmt.Sprintf("watch %.40v", tc.tr.Namespace), try(t, a, func(p *proc.Process[proto.Message]) error {
+					_, err := rs["a"].Watch(t.Context(), p, tc.tr.Namespace)
+					return err
+				}), tc.why)
+			}
+		}
+		for _, tr := range []moq.Track{
+			{Namespace: ns(many[:32]...), Name: "x"},
+			{Namespace: ns("video"), Name: strings.Repeat("n", 4091)},
+		} {
+			_, at := publisher(t, a, rs["a"], tr)
+			_ = at.Close()
+		}
 		synctest.Wait()
 		write(t, pub.Publication, 0, "x")
 		is(t, "objects at a", next(t, got), "x")
@@ -529,7 +584,8 @@ func TestDatagrams(t *testing.T) {
 }
 
 // A PUBLISH_DONE other than TRACK_ENDED ends the subscription with its
-// code and reason.
+// code and reason, and the publication's namespace goes.
+// Guards I13.
 func TestPublishDoneCode(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, rs := cluster(t)
@@ -541,6 +597,8 @@ func TestPublishDoneCode(t *testing.T) {
 			t.Fatal(err)
 		}
 		is(t, "b's Down", next(t, got), fmt.Sprintf("down moq: publish done, code %#x: relay: upstream gone", uint64(moqt.PublishDoneMalformedTrack)))
+		synctest.Wait()
+		advertised(t, rs["b"])
 	})
 }
 
@@ -664,12 +722,22 @@ func TestRequestsFail(t *testing.T) {
 			}
 		}
 		_, one := publisher(t, a, rs["a"], cam)
+		synctest.Wait()
+		sessions := inspect(t, a, rs["a"])["sessions"]
 		if err := try(t, a, func(p *proc.Process[proto.Message]) error {
 			_, err := rs["a"].Publish(done, p, two)
 			return err
 		}); !errors.Is(err, context.Canceled) {
 			t.Errorf("publish in a namespace held: %v", err)
 		}
+		if err := try(t, a, func(p *proc.Process[proto.Message]) error {
+			_, err := rs["a"].Watch(done, p, ns("video"))
+			return err
+		}); !errors.Is(err, context.Canceled) {
+			t.Errorf("watch: %v", err)
+		}
+		synctest.Wait()
+		is(t, "a's relay's sessions after the failures", inspect(t, a, rs["a"])["sessions"], sessions)
 		if err := one.Close(); err != nil {
 			t.Fatal(err)
 		}

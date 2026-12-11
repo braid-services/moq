@@ -14,6 +14,7 @@ import (
 	"github.com/floatdrop/moq-go/pkg/moqt/message"
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
 	"github.com/floatdrop/moq-go/pkg/moqt/session/memconn"
+	"github.com/floatdrop/moq-go/pkg/moqt/wire"
 
 	moqv1 "braid.services/moq/proto/braid/moq/v1"
 	"braid.services/proc"
@@ -47,13 +48,17 @@ func TestDrain(t *testing.T) {
 		f.seen.Add(1)
 		f.note()
 		waits("a stream still read")
+		start := time.Now()
 		f.ended(s)
 		<-drained
+		if d := time.Since(start); d != 0 {
+			t.Errorf("drained %v after the last stream ended", d)
+		}
 		closed := make(chan struct{})
 		close(closed)
 		f.drain(t.Context(), 3, closed)
 
-		start := time.Now()
+		start = time.Now()
 		f.drain(t.Context(), 3, nil)
 		if d := time.Since(start); d != drainWait {
 			t.Errorf("drained a stream that never comes in %v, want %v", d, drainWait)
@@ -276,4 +281,221 @@ func TestMalformedStream(t *testing.T) {
 			t.Error("the stream is not cancelled")
 		}
 	})
+}
+
+// The process spawnFor spawns runs only once p monitors it and its
+// context is made, however soon it is scheduled.
+// Guards I15.
+func TestSpawnForGates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := proctest.New(t, "a").Node("a")
+		r := &Relay{m: &mesh{n: n}}
+		old := spawn
+		defer func() { spawn = old }()
+		spawn = func(n *proc.Node, fn func(*proc.Process[proto.Message]) error) (proc.Addr[proto.Message], error) {
+			a, err := old(n, fn)
+			synctest.Wait() // the process runs as far as it can first
+			return a, err
+		}
+		reasons := make(chan string, 1)
+		if _, err := n.Spawn(func(p *proc.Process[proto.Message]) error {
+			if _, _, _, err := r.spawnFor(p, func(ctx context.Context, _ *proc.Process[proto.Message]) error {
+				if ctx == nil {
+					return errors.New("run with no context")
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			m, err := p.Receive()
+			if err != nil {
+				return err
+			}
+			reasons <- m.Down.Reason
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if reason := <-reasons; reason != proc.ReasonNormal {
+			t.Errorf("the Down of the process spawned: %s, want %s", reason, proc.ReasonNormal)
+		}
+	})
+}
+
+// The process spawnFor spawns exits with its node's shutdown once its own
+// context is cancelled, whatever run returns: run returns only then here.
+// Guards I15.
+func TestSpawnForShutsDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "c")
+		n := c.Node("a")
+		r := &Relay{m: &mesh{n: n}}
+		froms := make(chan proc.PID, 1)
+		if _, err := n.Spawn(func(p *proc.Process[proto.Message]) error {
+			from, _, _, err := r.spawnFor(p, func(_ context.Context, fp *proc.Process[proto.Message]) error {
+				<-fp.Context().Done()
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			froms <- from
+			<-p.Context().Done()
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		from := <-froms
+		reasons := make(chan string, 1)
+		if _, err := c.Node("c").Spawn(func(p *proc.Process[proto.Message]) error {
+			p.Monitor(from)
+			m, err := p.Receive()
+			if err != nil {
+				return err
+			}
+			reasons <- m.Down.Reason
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		c.Stop("a")
+		if reason := <-reasons; reason != proc.ReasonShutdown {
+			t.Errorf("the Down of the process spawned, at c: %s, want %s", reason, proc.ReasonShutdown)
+		}
+	})
+}
+
+// A stream taken counts toward a PUBLISH_DONE's count once read; one the
+// demux hands over after stop is cancelled, not read.
+// Guards I14, I15.
+func TestTakeAfterStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relayEnd, sess := pair(t)
+		var sent []string
+		f := &feed{streams: map[*session.IncomingSubgroupStream]bool{}, changed: make(chan struct{}, 1)}
+		f.send = func(obj *moqv1.Object) { sent = append(sent, string(obj.Payload)) }
+		stream := func(group uint64, payload string) (*session.OutgoingSubgroupStream, *session.IncomingSubgroupStream) {
+			t.Helper()
+			sg := openSubgroup(t, relayEnd, group, payload)
+			ds, err := sess.AcceptDataStream(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sg, ds.(*session.IncomingSubgroupStream)
+		}
+		sg, s := stream(0, "a")
+		if err := sg.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.take(s)
+		f.sends.Wait()
+		start := time.Now()
+		f.drain(t.Context(), 1, nil)
+		if d := time.Since(start); d != 0 {
+			t.Errorf("drained a stream read in %v", d)
+		}
+		f.stop()
+		sg, s = stream(1, "b")
+		f.take(s)
+		f.sends.Wait()
+		if !slices.Equal(sent, []string{"a"}) {
+			t.Errorf("sent %q, want [a]", sent)
+		}
+		synctest.Wait()
+		if err := sg.WriteObjectAt(1, &message.SubgroupObject{Payload: []byte("c")}); err == nil {
+			t.Error("a stream taken after stop is not cancelled")
+		}
+	})
+}
+
+// Once a feed ends, a stream of the subscription still open is cancelled,
+// as is a later one, and the alias's datagrams go nowhere.
+// Guards I15.
+func TestFeedEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := proctest.New(t, "a").Node("a")
+		relayEnd, sess := pair(t)
+		o := &own{sess: sess, demux: session.NewDemux(), grams: map[uint64]func(*message.ObjectDatagram){}}
+		go func() { _ = o.demux.Run(t.Context(), sess) }()
+		go o.datagrams(t.Context())
+		go func() {
+			req, err := relayEnd.AcceptRequest(t.Context())
+			if err == nil {
+				_, err = req.AcceptSubscribe(&message.SubscribeOK{TrackAlias: 1})
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+		sub, err := sess.Subscribe(t.Context(), &message.Subscribe{Namespace: wire.Namespace("video"), Name: []byte("cam1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan string, 8)
+		to, err := n.Spawn(func(p *proc.Process[*moqv1.Object]) error {
+			for {
+				m, err := p.Receive()
+				if err != nil {
+					return nil
+				}
+				got <- string(m.Body.Payload)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &feed{o: o, sub: sub, to: to}
+		ctx, cancel := context.WithCancel(t.Context())
+		ran := make(chan error, 1)
+		if _, err := n.Spawn(func(fp *proc.Process[proto.Message]) error {
+			ran <- f.run(ctx, fp)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		sg := openSubgroup(t, relayEnd, 0, "a")
+		if x := <-got; x != "a" {
+			t.Fatalf("sent %q, want a", x)
+		}
+		cancel()
+		if err := <-ran; err != nil {
+			t.Errorf("run: %v", err)
+		}
+		synctest.Wait()
+		if err := sg.WriteObjectAt(1, &message.SubgroupObject{Payload: []byte("b")}); err == nil {
+			t.Error("a stream open as the feed ended is not cancelled")
+		}
+		late, err := relayEnd.OpenSubgroup(message.SubgroupHeader{TrackAlias: 1, GroupID: 1, SubgroupIDMode: message.SubgroupIDExplicit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := relayEnd.SendDatagram(&message.ObjectDatagram{TrackAlias: 1, GroupID: 2, ObjectPayload: []byte("d")}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if err := late.WriteObjectAt(1, &message.SubgroupObject{Payload: []byte("e")}); err == nil {
+			t.Error("a stream of the alias after the feed ended is not cancelled")
+		}
+		select {
+		case x := <-got:
+			t.Errorf("sent %q after the feed ended", x)
+		default:
+		}
+	})
+}
+
+// openSubgroup opens a subgroup of alias 1 at the relay's end, with an
+// object.
+func openSubgroup(t *testing.T, relayEnd *session.Session, group uint64, payload string) *session.OutgoingSubgroupStream {
+	t.Helper()
+	sg, err := relayEnd.OpenSubgroup(message.SubgroupHeader{TrackAlias: 1, GroupID: group, SubgroupIDMode: message.SubgroupIDExplicit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sg.WriteObjectAt(0, &message.SubgroupObject{Payload: []byte(payload)}); err != nil {
+		t.Fatal(err)
+	}
+	return sg
 }

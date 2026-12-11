@@ -26,3 +26,5 @@ f885f7b1635280cf  mesh.go hello: with no advertisements held, dropPeer drops onl
 f49ffe06d411bbb0  mesh.go updated: a peer has no advertisements before its first Sync, when via is none, or after dropPeer, which clears its endpoint with them: the Update is dropped either way.
 f62099d90a3f6568  mesh.go down: a log line.
 539f37d7e00407f9  mesh.go courier: the Hello call has returned, and its context ends at its timeout anyway.
+64654deea3275439  tracks.go Publish: once the publication ended, the AfterFunc left on the process's context does nothing at its end: a Done of an ended publication returns nil unsent, and unserve was called; stopping it only lets it go sooner.
+c01bfbf80d9fdd7e  tracks.go feed.run: with the alias not retired, a later stream of it goes to take, which cancels it, as the feed is over, as the demux cancels one of a retired alias on arrival; retiring only lets the feed go sooner.
