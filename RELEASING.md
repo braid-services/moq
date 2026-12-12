@@ -18,7 +18,7 @@ every client speaks, and its notes say so.
    and what was fixed, and names the MoQT draft. Pushed to main first, so
    that the checks below run on the commit to tag.
 2. **proc is a release.** `go.mod` requires a tagged version of proc,
-   not a commit of a branch, and `third_party`'s `proc.proto` is proc's,
+   not a commit of a branch, and `third_party`'s `pid.proto` is proc's,
    which CI checks. moq-go tags no versions yet: `go.mod` requires a
    pseudo-version of the branch of its draft, `draft-22`, and CHANGES.md
    names its commit and the draft. Once moq-go tags versions, a release

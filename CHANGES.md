@@ -1,5 +1,33 @@
 # Changes
 
+## v0.5.0 (2026-12-12)
+
+For braid.services/proc v0.5.0, whose wire is new: a cluster moves to it all
+at once. moq's API and the messages of `braid.moq.v1` are v0.4.1's, and so
+is its moq-go, `draft-22` at 05f4241, which implements
+draft-ietf-moq-transport-22: clients see no change.
+
+```sh
+go get braid.services/moq@v0.5.0
+```
+
+### Breaking
+
+- Requires braid.services/proc v0.5.0. proc v0.5.0 changed the wire: a node
+  of proc v0.5 and one of an earlier release refuse each other's links. Stop
+  the cluster and start it again on v0.5, or start v0.5 nodes as a cluster
+  of their own and move the work to it. [proc's
+  notes](https://github.com/braid-services/proc/blob/v0.5.0/CHANGES.md#v050-2026-12-12)
+  list what else it breaks.
+- `moq.proto` imports `PID` from `braid/proc/v1/pid.proto`, where proc
+  v0.5.0 moved it: a program that compiles `moq.proto` itself gives that
+  file too. The messages are as they were.
+
+### Fixed
+
+- With moq v0.4.1 and proc v0.5.0, a gRPC reflection client cannot resolve
+  `moq.proto`'s descriptor. With v0.5.0 of both it can.
+
 ## v0.4.1 (2026-12-11)
 
 Tracks from processes: a process of a node publishes a track, subscribes

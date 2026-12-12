@@ -817,7 +817,7 @@ var File_braid_moq_v1_moq_proto protoreflect.FileDescriptor
 
 const file_braid_moq_v1_moq_proto_rawDesc = "" +
 	"\n" +
-	"\x16braid/moq/v1/moq.proto\x12\fbraid.moq.v1\x1a\x18braid/proc/v1/proc.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"5\n" +
+	"\x16braid/moq/v1/moq.proto\x12\fbraid.moq.v1\x1a\x17braid/proc/v1/pid.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"5\n" +
 	"\x05Hello\x12,\n" +
 	"\aprocess\x18\x01 \x01(\v2\x12.braid.proc.v1.PIDR\aprocess\"5\n" +
 	"\x05Found\x12,\n" +

@@ -88,7 +88,7 @@ test -z "$(gofmt -l .)" && go vet ./... && golangci-lint run ./... \
 
 CI also checks, and so does a change that touches them before it is
 committed: that `buf lint` passes and `buf generate` changes no
-`.pb.go`, and that `third_party`'s `proc.proto` is that of the proc
+`.pb.go`, and that `third_party`'s `pid.proto` is that of the proc
 `go.mod` requires; coverage at 100%, which prints nothing when no
 statement is left unrun; and that each bug of `scripts/bugs.sh`, put
 back, fails a test:
