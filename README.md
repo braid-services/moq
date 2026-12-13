@@ -219,6 +219,9 @@ copy, every watch, that objects reach subscribers at other nodes, and that
 relays never ask each other without end. `scripts/bugs.sh` puts
 known bugs back, one at a time, and each must fail a test.
 
+The guide is [Media over QUIC](https://braid.services/docs/media) on
+braid.services.
+
 [docs/DESIGN.md](docs/DESIGN.md) says why it works as it does, and
 [docs/INVARIANTS.md](docs/INVARIANTS.md) what it promises and which tests
 hold it to that.
