@@ -31,6 +31,20 @@ func newAds() *ads {
 	return &ads{tracks: map[track.Key]discovery.TrackInfo{}, spaces: map[string]discovery.NamespaceInfo{}}
 }
 
+// add takes the valid advertisements of a Sync or an Update.
+func (a *ads) add(addr string, tracks []*moqv1.Track, spaces []*moqv1.Namespace) {
+	for _, t := range tracks {
+		if info, ok := trackInfo(t, addr); ok {
+			a.tracks[info.Key] = info
+		}
+	}
+	for _, n := range spaces {
+		if info, ok := namespaceInfo(n, addr); ok {
+			a.spaces[namespaceKey(info.Prefix)] = info
+		}
+	}
+}
+
 func trackProto(info discovery.TrackInfo) *moqv1.Track {
 	return &moqv1.Track{
 		Namespace:   info.FullName.Namespace,

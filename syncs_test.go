@@ -13,6 +13,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/floatdrop/moq-go/pkg/relay/discovery"
+
 	"braid.services/proc"
 	"braid.services/proc/proctest"
 
@@ -214,6 +216,58 @@ func TestUpdateInParts(t *testing.T) {
 		time.Sleep(time.Second)
 		synctest.Wait()
 		advertised(t, rb)
+	})
+}
+
+// An Update leaves other keys alone, its replay changes nothing, and a
+// Sync that follows replaces what the Update left.
+// Guards I01, I05.
+func TestUpdateChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "b")
+		a, b := c.Node("a"), c.Node("b")
+		nw := newNetwork()
+		rb := start(t, nw, b, "b")
+		ra := start(t, nw, a, "a", "b")
+		synctest.Wait()
+		send := sender(t, b)
+		cam := func(room string) *moqv1.Track {
+			return &moqv1.Track{Namespace: ns("room", room), Name: []byte("cam")}
+		}
+		initial := &moqv1.Sync{
+			Process: rb.PID().Proto(), First: true, Endpoint: "b",
+			Tracks: []*moqv1.Track{cam("1"), cam("2")}, Namespaces: syncRooms("1", "2"),
+		}
+		send(ra.PID(), initial)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		tracks, _ := moq.Store(ra).WatchTracks(ctx)
+		spaces, _ := moq.Store(ra).WatchNamespaces(ctx)
+		up := &moqv1.Update{
+			PublishedTracks: []*moqv1.Track{cam("3")}, PublishedNamespaces: syncRooms("3"),
+			UnpublishedTracks: []*moqv1.Track{cam("1")}, UnpublishedNamespaces: syncRooms("1"),
+		}
+		send(ra.PID(), up)
+		send(ra.PID(), up)
+		advertised(t, ra, "b /room/2", "b /room/2 cam ", "b /room/3", "b /room/3 cam ")
+		send(ra.PID(), initial)
+		advertised(t, ra, "b /room/1", "b /room/1 cam ", "b /room/2", "b /room/2 cam ")
+
+		cancel()
+		var trackOps, spaceOps []discovery.Op
+		for e := range tracks {
+			trackOps = append(trackOps, e.Op)
+		}
+		for e := range spaces {
+			spaceOps = append(spaceOps, e.Op)
+		}
+		want := []discovery.Op{
+			discovery.OpPublish, discovery.OpPublish, discovery.OpSnapshotDone,
+			discovery.OpUnpublish, discovery.OpPublish,
+			discovery.OpUnpublish, discovery.OpPublish,
+		}
+		is(t, "track events", trackOps, want)
+		is(t, "namespace events", spaceOps, want)
 	})
 }
 

@@ -451,7 +451,7 @@ bug drainSkipped - $tracks 's/\tf\.drain\(ctx, f\.done\.StreamCount, closed\)\n/
 # A stream the relay counts but never sends holds the Down back for good.
 bug drainUnbounded - $tracks 's/\tctx, cancel := context\.WithTimeout\(ctx, drainWait\)\n/\tctx, cancel := context.WithCancel(ctx)\n/'
 # A stream still read does not hold the Down back.
-bug openStreamsIgnored - $tracks 's/return f\.seen\.Load\(\) < count \|\| len\(f\.streams\) > 0/return f.seen.Load() < count/'
+bug openStreamsIgnored - $tracks 's/return f\.seen < count \|\| len\(f\.streams\) > 0/return f.seen < count/'
 # The Down of a PUBLISH_DONE other than TRACK_ENDED is normal.
 bug doneReasonLost - $tracks 's/\tif f\.done\.StatusCode != moqt\.PublishDoneTrackEnded \{/\tif false {/'
 # A subscription its session's end ends is taken for one the relay's stop
