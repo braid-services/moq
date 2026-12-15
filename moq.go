@@ -138,7 +138,7 @@ func marked(opts func(relayAddr string) []session.Option) func(string) []session
 		if opts != nil {
 			all = opts(relayAddr)
 		}
-		return append(all, session.WithSetupToken(peerToken))
+		return append(slices.Clip(all), session.WithSetupToken(peerToken))
 	}
 }
 

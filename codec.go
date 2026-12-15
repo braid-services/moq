@@ -54,7 +54,7 @@ func namespaceProto(info discovery.NamespaceInfo) *moqv1.Namespace {
 func trackInfo(t *moqv1.Track, addr string) (discovery.TrackInfo, bool) {
 	ns := wire.TrackNamespace(t.GetNamespace())
 	name := t.GetName()
-	if !validNamespace(ns) || len(ns) == 0 || ns.ByteLen()+len(name) > wire.MaxFullTrackNameBytes {
+	if validName(ns, len(name)) != nil {
 		return discovery.TrackInfo{}, false
 	}
 	return discovery.TrackInfo{
@@ -70,14 +70,10 @@ func trackInfo(t *moqv1.Track, addr string) (discovery.TrackInfo, bool) {
 // a valid namespace prefix.
 func namespaceInfo(n *moqv1.Namespace, addr string) (discovery.NamespaceInfo, bool) {
 	ns := wire.TrackNamespace(n.GetPrefix())
-	if !validNamespace(ns) {
+	if validName(ns, 0) != nil {
 		return discovery.NamespaceInfo{}, false
 	}
 	return discovery.NamespaceInfo{Prefix: ns, RelayAddr: addr, PublishedAt: published(n.GetPublishedAt())}, true
-}
-
-func validNamespace(ns wire.TrackNamespace) bool {
-	return len(ns) <= wire.MaxTrackNamespaceFields && ns.ByteLen() <= wire.MaxFullTrackNameBytes
 }
 
 func published(ts *timestamppb.Timestamp) time.Time {

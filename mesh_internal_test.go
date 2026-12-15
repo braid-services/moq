@@ -20,14 +20,17 @@ import (
 func TestDialGone(t *testing.T) {
 	dials := 0
 	s := &mesh{
-		peers: map[string]*peer{"b": {relay: proc.NodeID{Name: "b", Incarnation: 2}}},
-		incs:  map[string]uint64{}, conns: map[uint64]dialed{},
+		peers: map[string]*peer{
+			"b": {relay: proc.NodeID{Name: "b", Incarnation: 2}, incarnation: 2},
+			"d": {relay: proc.NodeID{Name: "d", Incarnation: 1}, incarnation: 2, endpoint: "d1"},
+		},
+		conns: map[*proc.NodeID]session.Conn{},
 		cfg: Config{Dial: func(context.Context, proc.NodeID, string) (session.Conn, error) {
 			dials++
 			return nil, context.Canceled
 		}},
 	}
-	for _, addr := range []string{"c#1", "b#1", "b#2"} {
+	for _, addr := range []string{"c#1", "b#1", "b#2", "d#1"} {
 		if _, err := s.dial(t.Context(), addr); err == nil || dials != 0 {
 			t.Fatalf("%s: dialed %d times, %v", addr, dials, err)
 		}
@@ -108,11 +111,13 @@ func TestUnnamedNotGone(t *testing.T) {
 // A forgotten node's newest incarnation goes with its wait.
 // Guards I03.
 func TestPruneDropsIncarnation(t *testing.T) {
-	s := &mesh{cfg: Config{Retry: time.Second}, peers: map[string]*peer{}, incs: map[string]uint64{"b": 2, "c": 3},
-		waits: map[string]*wait{"b": {until: time.Now().Add(-time.Hour)}, "c": {until: time.Now()}}}
+	s := &mesh{cfg: Config{Retry: time.Second}, waits: map[string]*wait{
+		"b": {inc: 2, until: time.Now().Add(-time.Hour)},
+		"c": {inc: 3, until: time.Now()},
+	}}
 	s.prune()
-	if _, ok := s.incs["b"]; ok || s.incs["c"] != 3 {
-		t.Fatalf("incs = %v, want c's alone", s.incs)
+	if b, c := s.known("b", nil), s.known("c", nil); b != 0 || c != 3 {
+		t.Fatalf("known incarnations: b#%d, c#%d, want c#3 alone", b, c)
 	}
 }
 
@@ -121,7 +126,7 @@ func TestPruneDropsIncarnation(t *testing.T) {
 func TestPartAfterDrop(t *testing.T) {
 	courier := proc.PID{Node: "b", Incarnation: 1, ID: 7}
 	pr := &peer{courier: proc.PID{Node: "a", Incarnation: 1, ID: 2}, incoming: newAds(), incomingVia: courier, incomingEnd: "b"}
-	s := &mesh{st: newStore("a#1"), peers: map[string]*peer{"b": pr}, waits: map[string]*wait{}, incs: map[string]uint64{}, conns: map[uint64]dialed{}}
+	s := &mesh{st: newStore("a#1"), peers: map[string]*peer{"b": pr}, waits: map[string]*wait{}}
 	s.dropPeer(pr)
 	cam := trackOf("b#1", "cam1", "video")
 	s.synced(courier, &moqv1.Sync{Process: courier.Proto(), Tracks: []*moqv1.Track{trackProto(cam)}})

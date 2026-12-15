@@ -1,5 +1,25 @@
 # Changes
 
+## Unreleased
+
+### Breaking
+
+- `Watch` refuses a process with a bounded mailbox. Spawn the watcher
+  without `proc.WithMailboxLimit` so it cannot silently miss a namespace
+  or its withdrawal. `Subscribe` still accepts bounded mailboxes.
+
+### Fixed
+
+- `Subscribe` waits for the routes for streams and datagrams before
+  returning success. A cancellation while the feed starts leaves no Down.
+- A watch keeps its own prefix and sends each announcement its own copy.
+- A track with zero namespace fields reaches the other nodes' discovery
+  stores. A namespace containing an empty field is refused.
+- A dial overtaken by a newer incarnation fails even after the node is
+  forgotten and its retry state expires.
+- Concurrent upstream dials can share the options slice returned by
+  `UpstreamSessionOptions`.
+
 ## v0.5.0 (2026-12-12)
 
 For braid.services/proc v0.5.0, whose wire is new: a cluster moves to it all

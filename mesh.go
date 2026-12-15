@@ -91,8 +91,7 @@ func (w *wait) stop() {
 	}
 }
 
-// mesh is the state of a node's moq process. Only its process writes it;
-// mu guards what the relay's Dialer reads on other goroutines.
+// mesh is the state of a node's moq process, shared with the relay's Dialer.
 type mesh struct {
 	cfg    Config
 	n      *proc.Node
@@ -110,29 +109,18 @@ type mesh struct {
 	waits    map[string]*wait    // nodes lost or forgotten, by name
 	seq      uint64              // the last wait's: no two waits share one
 
-	// mu guards what the relay's goroutines read: peers, conns, incs, and
-	// a peer's ads, process, endpoint and relay, which the moq process
-	// writes under it and reads without.
-	mu    sync.RWMutex
+	// mu guards conns and what dial reads of peers: the map itself and
+	// each peer's incarnation, endpoint and relay. Only the process writes peers.
+	mu    sync.Mutex
 	peers map[string]*peer
-	incs  map[string]uint64 // each node's newest incarnation known, which outlives its peer until its wait
-	conns map[uint64]dialed // what dial made, until it ends, by a sequence
-	next  uint64            // the last conn's sequence
-}
-
-// dialed is a connection dial made to the relay of node's incarnation inc,
-// its newest known as it was made.
-type dialed struct {
-	node string
-	inc  uint64
-	conn session.Conn
+	conns map[*proc.NodeID]session.Conn // one key per dial; nil while Config.Dial runs
 }
 
 func newMesh(n *proc.Node, cfg Config, st *store) *mesh {
 	return &mesh{
 		cfg: cfg, n: n, here: n.ID().Name, st: st, counts: &counts{},
 		couriers: map[proc.PID]string{}, waits: map[string]*wait{}, peers: map[string]*peer{},
-		incs: map[string]uint64{}, conns: map[uint64]dialed{}, stopping: make(chan struct{}),
+		conns: map[*proc.NodeID]session.Conn{}, stopping: make(chan struct{}),
 	}
 }
 
@@ -302,12 +290,9 @@ func (s *mesh) saw(node string, pr *peer, inc uint64) (older bool) {
 		if w := s.waits[node]; w != nil && pr.incarnation != 0 {
 			w.failures = 0
 		}
-		pr.incarnation = inc
 		s.locked(func() {
-			if inc > s.incs[node] { //nomutant:conditionals-boundary each conn older than incs was hung up as incs passed it, and dial keeps none after: the same inc again closes nothing new
-				s.incs[node] = inc
-				s.hangUp(node, inc)
-			}
+			pr.incarnation = inc
+			s.hangUp(node, inc)
 		})
 	}
 	return inc < pr.incarnation
@@ -494,15 +479,10 @@ func (s *mesh) wait(node string) *wait {
 	return w
 }
 
-// prune drops the waits of forgotten nodes over for long, and the newest
-// incarnation known of each, so that they do not pile up.
+// prune drops the waits of forgotten nodes over for long.
 func (s *mesh) prune() {
 	maps.DeleteFunc(s.waits, func(n string, w *wait) bool {
-		if s.peers[n] != nil || !s.over(w) {
-			return false
-		}
-		s.locked(func() { delete(s.incs, n) })
-		return true
+		return s.peers[n] == nil && s.over(w)
 	})
 }
 
@@ -883,37 +863,39 @@ func courier(node string, process proc.PID) func(*proc.Process[proto.Message]) e
 // its node's last Sync gave, if that Sync came from the incarnation addr
 // names.
 func (s *mesh) dial(ctx context.Context, addr string) (session.Conn, error) {
-	node, _, _ := strings.CutLast(addr, "#")
-	s.mu.RLock()
-	var endpoint string
-	var id proc.NodeID
-	if pr := s.peers[node]; pr != nil && relayAddr(pr.relay) == addr {
-		endpoint, id = pr.endpoint, pr.relay
-	}
-	s.mu.RUnlock()
-	switch {
-	case endpoint == "":
-		return nil, fmt.Errorf("moq: no endpoint known for relay %q", addr)
-	case s.cfg.Dial == nil:
+	if s.cfg.Dial == nil {
 		return nil, fmt.Errorf("moq: dial relay %q: Config.Dial is not set", addr)
 	}
-	conn, err := s.cfg.Dial(ctx, id, endpoint)
-	if err != nil {
-		return nil, err
-	}
-	var seq uint64
+	node, _, _ := strings.CutLast(addr, "#")
+	var endpoint string
+	var id proc.NodeID
 	s.locked(func() {
-		if s.incs[node] <= id.Incarnation {
-			s.next++ //nomutant:increment-decrement a conn's sequence need only differ from those before it, and from 0
-			seq = s.next
-			s.conns[seq] = dialed{node, id.Incarnation, conn}
+		pr := s.peers[node]
+		if pr != nil && pr.endpoint != "" && relayAddr(pr.relay) == addr && pr.relay.Incarnation == pr.incarnation {
+			endpoint, id = pr.endpoint, pr.relay
+			s.conns[&id] = nil
 		}
 	})
-	if seq == 0 {
+	if endpoint == "" {
+		return nil, fmt.Errorf("moq: no endpoint known for relay %q", addr)
+	}
+	remove := func() { s.locked(func() { delete(s.conns, &id) }) }
+	conn, err := s.cfg.Dial(ctx, id, endpoint)
+	if err != nil {
+		remove()
+		return nil, err
+	}
+	var current bool
+	s.locked(func() {
+		if _, current = s.conns[&id]; current {
+			s.conns[&id] = conn
+		}
+	})
+	if !current {
 		_ = conn.CloseWithError(0, "moq: a newer incarnation runs")
 		return nil, fmt.Errorf("moq: dial relay %q: its node came back since", addr)
 	}
-	context.AfterFunc(conn.Context(), func() { s.locked(func() { delete(s.conns, seq) }) })
+	context.AfterFunc(conn.Context(), remove)
 	return conn, nil
 }
 
@@ -921,12 +903,15 @@ func (s *mesh) dial(ctx context.Context, addr string) (session.Conn, error) {
 // incarnations older than inc, as inc is seen: a host that crashed leaves
 // them open and silent until QUIC's idle timeout, and moq-go would keep
 // their subscriptions, and add new subscribers to them, until then. Those
-// to inc stay: a node forgotten comes back as the incarnation it was. s.mu
-// is held.
+// to inc stay. Removing a pending dial fences it even after prune drops
+// the node's wait. s.mu is held.
 func (s *mesh) hangUp(node string, inc uint64) {
-	for _, d := range s.conns {
-		if d.node == node && d.inc < inc {
-			go func() { _ = d.conn.CloseWithError(0, "moq: a newer incarnation runs") }()
+	for id, conn := range s.conns {
+		if id.Name == node && id.Incarnation < inc {
+			delete(s.conns, id)
+			if conn != nil {
+				go func() { _ = conn.CloseWithError(0, "moq: a newer incarnation runs") }()
+			}
 		}
 	}
 }

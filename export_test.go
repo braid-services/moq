@@ -71,6 +71,19 @@ func Dial(ctx context.Context, r *Relay, relayAddr string) (session.Conn, error)
 // Store is r's node's discovery store.
 func Store(r *Relay) discovery.DiscoveryStore { return r.m.st }
 
+// DelaySpawns holds the processes spawned for subscriptions and watches
+// at the start of their run until gate closes.
+func DelaySpawns(gate <-chan struct{}) func() {
+	old := spawn
+	spawn = func(n *proc.Node, fn func(*proc.Process[proto.Message]) error) (proc.Addr[proto.Message], error) {
+		return old(n, func(p *proc.Process[proto.Message]) error {
+			<-gate
+			return fn(p)
+		})
+	}
+	return func() { spawn = old }
+}
+
 // FailSpawns has the spawns of subscriptions and watches fail with err,
 // and returns a function that sets them back.
 func FailSpawns(err error) func() {

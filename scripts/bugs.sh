@@ -266,20 +266,19 @@ bug movedSpaceKept - $mesh 's/if info, ok := now\.spaces\[k\]; !ok \|\| info\.Re
 # Sync comes.
 bug helloKeepsAds - $mesh 's/\tif pr != nil \&\& pr\.ads != nil \&\& from\.Incarnation > pr\.relay\.Incarnation \{\n\t\ts\.dropPeer\(pr\)[^\n]*\n\t\}\n//'
 # The wait of a node whose courier ran long is dropped as over for long.
-bug ownWaitPruned - $mesh 's/if s\.peers\[n\] != nil \|\| !s\.over\(w\) \{/if !s.over(w) {/'
-# A forgotten node's newest incarnation known stays once its wait goes:
-# one for each node name ever seen.
-bug incsKept - $mesh 's/\t\ts\.locked\(func\(\) \{ delete\(s\.incs, n\) \}\)\n//'
+bug ownWaitPruned - $mesh 's/return s\.peers\[n\] == nil && s\.over\(w\)/return s.over(w)/'
+# A forgotten node's wait stays for good if its incarnation is known.
+bug incsKept - $mesh 's/return s\.peers\[n\] == nil && s\.over\(w\)/return s.peers[n] == nil \&\& w.inc == 0 \&\& s.over(w)/'
 # Waits over for long are dropped while a courier to their node waits on
 # its Hello.
-bug othersWaitsPruned - $mesh 's/if s\.peers\[n\] != nil \|\| !s\.over\(w\) \{/if (s.peers[n] != nil \&\& s.peers[n].courier.IsZero()) || !s.over(w) {/'
+bug othersWaitsPruned - $mesh 's/return s\.peers\[n\] == nil && s\.over\(w\)/return (s.peers[n] == nil || !s.peers[n].courier.IsZero()) \&\& s.over(w)/'
 # A hello from an older incarnation of a forgotten node asks it at once.
 bug forgottenIncIgnored - $mesh 's/if from\.Incarnation != 0 && from\.Incarnation < s\.known\(node, pr\) \{/if pr != nil \&\& from.Incarnation != 0 \&\& from.Incarnation < pr.incarnation {/'
 # A Retry too long to take 32 times overflows.
 bug retryUnbounded - $moq 's/\tcfg\.Retry = min\(cfg\.Retry, time\.Duration\(math\.MaxInt64\)>>maxBackoff\)\n/\t_ = math.MaxInt64\n/'
 # A forgotten node's wait is dropped while it still runs, when another
 # node is lost.
-bug runningWaitsPruned - $mesh 's/if s\.peers\[n\] != nil \|\| !s\.over\(w\) \{/if s.peers[n] != nil {/'
+bug runningWaitsPruned - $mesh 's/return s\.peers\[n\] == nil && s\.over\(w\)/return s.peers[n] == nil/'
 # A node forgotten while a courier to it runs was asked when its last wait
 # was over.
 bug forgetKeepsTime - $mesh 's/\t\tw\.until = time\.Now\(\) \/\/ asked until now\n/\t\t_ = w\n/'
@@ -369,7 +368,7 @@ bug emptyPeerStarts - $moq 's/\tcase slices\.Contains\(cfg\.Peers, ""\):/\tcase 
 bug staleEndpoint Delivered $mesh 's/pr\.endpoint = now, nil, proc\.PIDFromProto\(b\.GetProcess\(\)\), pr\.incomingEnd/pr.endpoint = now, nil, proc.PIDFromProto(b.GetProcess()), cmp.Or(pr.endpoint, pr.incomingEnd)/'
 # A relay of any incarnation of a node is dialed at the endpoint its newest
 # gave.
-bug dialAnyIncarnation - $mesh 's/if pr := s\.peers\[node\]; pr != nil && relayAddr\(pr\.relay\) == addr \{/if pr := s.peers[node]; pr != nil {/'
+bug dialAnyIncarnation - $mesh 's/ && relayAddr\(pr\.relay\) == addr / /'
 # A relay's address leaves its incarnation out: moq-go keeps a crashed
 # incarnation's session for the next. Not one the fuzzer finds: the
 # hang-up closes that session anyway.
@@ -380,13 +379,13 @@ bug addrNoIncarnation - $mesh 's/func relayAddr\(id proc\.NodeID\) string \{ ret
 bug oldConnsKept - $mesh 's/\t+s\.hangUp\(node, inc\)\n//'
 # The connections to the incarnation a node forgotten comes back as are
 # closed with those to older ones.
-bug sameIncHungUp - $mesh 's/if d\.node == node && d\.inc < inc \{/if d.node == node {/'
+bug sameIncHungUp - $mesh 's/if id\.Name == node && id\.Incarnation < inc \{/if id.Name == node {/'
 # A connection dialed to an older incarnation than one seen since it began
 # is kept.
-bug lateDialKept - $mesh 's/if s\.incs\[node\] <= id\.Incarnation \{/if true {/'
+bug lateDialKept - $mesh 's/if _, current = s\.conns\[&id\]; current \{/if current = true; current {/'
 # A dial overtaken while its node was forgotten is kept: the peer, which
 # went with it, held the newer incarnation.
-bug forgottenDialKept - $mesh 's/if s\.incs\[node\] <= id\.Incarnation \{/if pr := s.peers[node]; pr == nil || pr.incarnation <= id.Incarnation {/'
+bug forgottenDialKept - $mesh 's/if _, current = s\.conns\[&id\]; current \{/if _, current = s.conns[\&id]; s.peers[node] == nil || current {\n\t\t\tcurrent = true/'
 # A Sync with no endpoint has its advertisements taken.
 bug undialedAdsTaken - $mesh 's/\tif pr\.incomingEnd != "" \{/\tif true {/'
 # An Update of a relay with no endpoint counts.
@@ -418,7 +417,7 @@ bug uncounted - $moq 's/\trc\.Metrics = m\.counts\.wrap\(rc\.Metrics\)\n//'
 # I12
 # The sessions a relay dials to another node's are not marked: two relays
 # that both advertise a namespace ask each other for its tracks without end.
-bug peersUnmarked Refused $moq 's/return append\(all, session\.WithSetupToken\(peerToken\)\)/return all/'
+bug peersUnmarked Refused $moq 's/return append\(slices\.Clip\(all\), session\.WithSetupToken\(peerToken\)\)/return all/'
 # A session marked as a peer relay's is not taken for one.
 bug peersUnrecognized Refused $moq 's/return slices\.ContainsFunc\(sess\.SetupTokens\(\)/return false \&\& slices.ContainsFunc(sess.SetupTokens()/'
 # The UpstreamSessionOptions of Config.Relay go unsent.
@@ -480,10 +479,10 @@ bug openStreamsKept - $tracks 's/\tfor s := range f\.streams \{\n\t\ts\.Cancel\(
 # A subscription that ends leaves its SUBSCRIBE open.
 bug subscriptionKept - $tracks 's/\t_ = f\.sub\.Close\(\)\n\treturn err/\treturn err/'
 # A Subscribe whose process fails to spawn leaves its SUBSCRIBE open.
-bug subscribeLeaks - $tracks 's/\t\t_ = sub\.Close\(\)\n\t\treturn Subscription\{\}/\t\treturn Subscription{}/'
+bug subscribeLeaks - $tracks 's/\t_ = sub\.Close\(\)\n\treturn Subscription\{\}/\treturn Subscription{}/'
 # A Subscribe whose process fails to spawn leaves the streams sent for it
 # held at the node.
-bug spawnFailKeepsAlias - $tracks 's/\t\to\.demux\.HandleTrack\(sub\.TrackAlias\(\), nil\)\n//'
+bug spawnFailKeepsAlias - $tracks 's/\to\.demux\.HandleTrack\(sub\.TrackAlias\(\), nil\)\n//'
 # A subscription that ends leaves its context on its subscriber's.
 bug spawnForKeepsContext - $tracks 's/\t\t<-gate\n\t\tdefer stop\(\)\n/\t\t<-gate\n/'
 # A subscription its process ends while it drains waits out the streams.
@@ -496,7 +495,7 @@ bug stopWaitsOwnSessions - $mesh 's/\t\tcase <-s\.stopping:\n\t\t\t_ = sess\.Clo
 
 # I16
 # A watch is told the suffix of a namespace for the namespace.
-bug watchPrefixLost - $tracks 's/Namespace: slices\.Concat\(prefix, m\.TrackNamespaceSuffix\)\}\)/Namespace: m.TrackNamespaceSuffix})/'
+bug watchPrefixLost - $tracks 's/Namespace: watchNamespace\(prefix, m\.TrackNamespaceSuffix\)\}\)/Namespace: m.TrackNamespaceSuffix})/'
 # A watch is told of no namespace's end.
 bug watchDoneLost - $tracks 's/\t\tcase \*message\.NamespaceDone:\n[^\n]*\n//'
 # A watch the relay's stop ends is taken for one its process ended.
@@ -514,7 +513,7 @@ bug fieldsUnchecked - $tracks 's/\tcase len\(ns\) > wire\.MaxTrackNamespaceField
 # A namespace with an empty field goes to the relay.
 bug emptyFieldsUnchecked - $tracks 's/\tcase slices\.ContainsFunc\(ns, func\(f \[\]byte\) bool \{ return len\(f\) == 0 \}\):/\tcase false:/'
 # A name too long goes to the relay.
-bug lengthUnchecked - $tracks 's/\tcase ns\.ByteLen\(\)\+len\(name\) > wire\.MaxFullTrackNameBytes:\n\t\treturn[^\n]*\n//'
+bug lengthUnchecked - $tracks 's/\tcase ns\.ByteLen\(\)\+nameLen > wire\.MaxFullTrackNameBytes:\n\t\treturn[^\n]*\n//'
 # A process of another node is served.
 bug otherNodeServed - $tracks 's/\tif n != r\.m\.n \{/\tif false {/'
 # A process whose mailbox refuses objects subscribes.

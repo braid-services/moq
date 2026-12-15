@@ -1,6 +1,7 @@
 package moq
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -121,14 +122,14 @@ func (r *Relay) check(n *proc.Node) error {
 
 // validName refuses a namespace and a name that moq-go's parser refuses
 // (§8.7): the relay would close the session that sent them.
-func validName(ns wire.TrackNamespace, name string) error {
+func validName(ns wire.TrackNamespace, nameLen int) error {
 	switch {
 	case len(ns) > wire.MaxTrackNamespaceFields:
 		return fmt.Errorf("%d namespace fields, max %d", len(ns), wire.MaxTrackNamespaceFields)
 	case slices.ContainsFunc(ns, func(f []byte) bool { return len(f) == 0 }):
 		return errors.New("an empty namespace field")
-	case ns.ByteLen()+len(name) > wire.MaxFullTrackNameBytes:
-		return fmt.Errorf("%d bytes, max %d", ns.ByteLen()+len(name), wire.MaxFullTrackNameBytes)
+	case ns.ByteLen()+nameLen > wire.MaxFullTrackNameBytes:
+		return fmt.Errorf("%d bytes, max %d", ns.ByteLen()+nameLen, wire.MaxFullTrackNameBytes)
 	}
 	return nil
 }
@@ -241,7 +242,7 @@ func (p *Publication) Done(code moqt.PublishDoneCode, reason string) error {
 // at other nodes reach t, and declines the SUBSCRIBEs of the namespace's
 // other tracks it is sent. ctx bounds Publish.
 func (r *Relay) Publish[M proto.Message](ctx context.Context, p *proc.Process[M], t Track) (*Publication, error) {
-	if err := validName(t.Namespace, t.Name); err != nil {
+	if err := validName(t.Namespace, len(t.Name)); err != nil {
 		return nil, fmt.Errorf("moq: publish %v: %w", t, err)
 	}
 	o, err := r.ownFor(p.Node())
@@ -306,14 +307,15 @@ func (s Subscription) Cancel[M proto.Message](p *proc.Process[M]) {
 // this node or another. Each object comes to p as a *moqv1.Object of its
 // own, from s.From, in order within a subgroup; one a full mailbox refuses
 // is missed (proc.WithMailboxLimit), with no Down. p's mailbox must accept
-// *moqv1.Object. The subscription ends with the track, the relay, p,
+// *moqv1.Object. Subscribe returns once the feed takes streams and
+// datagrams. The subscription ends with the track, the relay, p,
 // Cancel, or an exit of s.From. ctx bounds Subscribe, which fails as the
 // SUBSCRIBE does, and leaves no Down then.
 func (r *Relay) Subscribe[M proto.Message](ctx context.Context, p *proc.Process[M], t Track) (Subscription, error) {
 	if !reflect.TypeFor[*moqv1.Object]().AssignableTo(reflect.TypeFor[M]()) {
 		return Subscription{}, fmt.Errorf("moq: subscribe to %v: a process of %s cannot receive %s: %w", t, reflect.TypeFor[M](), reflect.TypeFor[*moqv1.Object](), proc.ErrType)
 	}
-	if err := validName(t.Namespace, t.Name); err != nil {
+	if err := validName(t.Namespace, len(t.Name)); err != nil {
 		return Subscription{}, fmt.Errorf("moq: subscribe to %v: %w", t, err)
 	}
 	o, err := r.ownFor(p.Node())
@@ -324,14 +326,31 @@ func (r *Relay) Subscribe[M proto.Message](ctx context.Context, p *proc.Process[
 	if err != nil {
 		return Subscription{}, fmt.Errorf("moq: subscribe to %v: %w", t, err)
 	}
-	f := &feed{o: o, sub: sub, to: proc.AddrOf[*moqv1.Object](p.PID())}
-	from, ref, stop, err := r.spawnFor(p, f.run)
-	if err != nil {
-		o.demux.HandleTrack(sub.TrackAlias(), nil)
-		_ = sub.Close()
-		return Subscription{}, fmt.Errorf("moq: subscribe to %v: %w", t, err)
+	f := &feed{o: o, sub: sub, to: proc.AddrOf[*moqv1.Object](p.PID()), ready: make(chan struct{})}
+	// Once both sides commit, run may deliver even the streams parked
+	// before SUBSCRIBE_OK. Until then ctx can still cancel the request.
+	start := make(chan struct{})
+	from, ref, stop, err := r.spawnFor(p, func(live context.Context, fp *proc.Process[proto.Message]) error {
+		if _, ok := <-start; !ok {
+			return nil
+		}
+		return f.run(live, fp)
+	})
+	if err == nil {
+		select {
+		case start <- struct{}{}:
+			<-f.ready
+			return Subscription{From: from, Ref: ref, stop: stop}, nil
+		case <-ctx.Done():
+			p.Demonitor(ref)
+			stop()
+			close(start)
+			err = ctx.Err()
+		}
 	}
-	return Subscription{From: from, Ref: ref, stop: stop}, nil
+	o.demux.HandleTrack(sub.TrackAlias(), nil)
+	_ = sub.Close()
+	return Subscription{}, fmt.Errorf("moq: subscribe to %v: %w", t, err)
 }
 
 // spawnFor spawns the process that run is, on the relay's node, for p,
@@ -368,9 +387,10 @@ func (r *Relay) spawnFor[M proto.Message](p *proc.Process[M], run func(ctx conte
 
 // feed sends a subscriber the objects of its subscription.
 type feed struct {
-	o   *own
-	sub *session.Subscription
-	to  proc.Addr[*moqv1.Object]
+	o     *own
+	sub   *session.Subscription
+	to    proc.Addr[*moqv1.Object]
+	ready chan struct{}
 
 	mu      sync.Mutex
 	streams map[*session.IncomingSubgroupStream]bool
@@ -390,6 +410,7 @@ func (f *feed) run(ctx context.Context, fp *proc.Process[proto.Message]) error {
 		f.send(&moqv1.Object{Group: d.GroupID, Id: d.ObjectID, Status: d.ObjectStatus, Properties: d.Properties, Payload: d.ObjectPayload})
 	})
 	f.o.demux.HandleTrack(alias, f.take)
+	close(f.ready)
 	// Serve ends with PUBLISH_DONE, with the request stream, or with ctx.
 	served := f.sub.Broker().Serve(ctx, func(m message.Message) bool {
 		d, ok := m.(*message.PublishDone)
@@ -544,18 +565,22 @@ func (w Watch) Cancel[M proto.Message](p *proc.Process[M]) {
 // under prefix that a relay of the cluster publishes, and of its end, as a
 // session of the node's own is with SUBSCRIBE_NAMESPACE: first those
 // published already, then each change. Each watch has a session of its
-// own, as a session's prefixes may not overlap. p's mailbox must accept
-// *moqv1.Announced. The watch ends with the relay, p, Cancel, or an exit
-// of w.From. ctx bounds Watch, which leaves no Down if it fails.
+// own, as a session's prefixes may not overlap. p's mailbox must be
+// unbounded and accept *moqv1.Announced. Each announcement owns its
+// namespace. The watch ends with the relay, p, Cancel, or an exit of
+// w.From. ctx bounds Watch, which leaves no Down if it fails.
 func (r *Relay) Watch[M proto.Message](ctx context.Context, p *proc.Process[M], prefix wire.TrackNamespace) (Watch, error) {
 	if !reflect.TypeFor[*moqv1.Announced]().AssignableTo(reflect.TypeFor[M]()) {
 		return Watch{}, fmt.Errorf("moq: watch %v: a process of %s cannot receive %s: %w", prefix, reflect.TypeFor[M](), reflect.TypeFor[*moqv1.Announced](), proc.ErrType)
 	}
-	if err := validName(prefix, ""); err != nil {
+	if err := validName(prefix, 0); err != nil {
 		return Watch{}, fmt.Errorf("moq: watch %v: %w", prefix, err)
 	}
 	if err := r.check(p.Node()); err != nil {
 		return Watch{}, fmt.Errorf("moq: watch %v: %w", prefix, err)
+	}
+	if info, _ := p.Node().Process(p.PID()); info.Mailbox.Limit != 0 {
+		return Watch{}, fmt.Errorf("moq: watch %v: a watch requires an unbounded mailbox", prefix)
 	}
 	sess, err := r.m.relay.Connect(context.Background())
 	if err != nil {
@@ -563,6 +588,7 @@ func (r *Relay) Watch[M proto.Message](ctx context.Context, p *proc.Process[M], 
 	}
 	r.m.local(sess)
 	end := func() { _ = sess.Close(moqt.SessionNoError, "moq: watch ended") }
+	prefix = watchNamespace(prefix, nil)
 	s, err := sess.SubscribeNamespace(ctx, &message.SubscribeNamespace{TrackNamespacePrefix: prefix})
 	if err != nil {
 		end()
@@ -583,9 +609,9 @@ func (r *Relay) Watch[M proto.Message](ctx context.Context, p *proc.Process[M], 
 			}
 			switch m := m.(type) {
 			case *message.Namespace:
-				_ = to.Send(context.Background(), fp, &moqv1.Announced{Namespace: slices.Concat(prefix, m.TrackNamespaceSuffix)})
+				_ = to.Send(context.Background(), fp, &moqv1.Announced{Namespace: watchNamespace(prefix, m.TrackNamespaceSuffix)})
 			case *message.NamespaceDone:
-				_ = to.Send(context.Background(), fp, &moqv1.Announced{Namespace: slices.Concat(prefix, m.TrackNamespaceSuffix), Done: true})
+				_ = to.Send(context.Background(), fp, &moqv1.Announced{Namespace: watchNamespace(prefix, m.TrackNamespaceSuffix), Done: true})
 			}
 		}
 	})
@@ -594,4 +620,13 @@ func (r *Relay) Watch[M proto.Message](ctx context.Context, p *proc.Process[M], 
 		return Watch{}, fmt.Errorf("moq: watch %v: %w", prefix, err)
 	}
 	return Watch{From: from, Ref: ref, stop: stop}, nil
+}
+
+// watchNamespace copies the prefix and takes ownership of the parsed suffix.
+func watchNamespace(prefix, suffix wire.TrackNamespace) wire.TrackNamespace {
+	ns := slices.Concat(prefix, suffix)
+	for i, field := range prefix {
+		ns[i] = bytes.Clone(field)
+	}
+	return ns
 }
