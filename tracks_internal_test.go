@@ -28,8 +28,7 @@ import (
 func TestDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &session.IncomingSubgroupStream{}
-		f := &feed{streams: map[*session.IncomingSubgroupStream]bool{s: true}, changed: make(chan struct{}, 1)}
-		f.seen.Store(1)
+		f := &feed{streams: map[*session.IncomingSubgroupStream]bool{s: true}, seen: 1, changed: make(chan struct{}, 1)}
 		drained := make(chan struct{})
 		go func() {
 			f.drain(t.Context(), 2, nil)
@@ -45,7 +44,9 @@ func TestDrain(t *testing.T) {
 			}
 		}
 		waits("a stream to come")
-		f.seen.Add(1)
+		f.mu.Lock()
+		f.seen++
+		f.mu.Unlock()
 		f.note()
 		waits("a stream still read")
 		start := time.Now()
@@ -119,7 +120,9 @@ func TestFeedReason(t *testing.T) {
 						t.Fatal("a reason before the stream the PUBLISH_DONE counts")
 					default:
 					}
-					f.seen.Add(1)
+					f.mu.Lock()
+					f.seen++
+					f.mu.Unlock()
 					f.note()
 				}
 				<-returned

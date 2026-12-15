@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/floatdrop/moq-go/pkg/moqt"
@@ -395,7 +394,7 @@ type feed struct {
 	mu      sync.Mutex
 	streams map[*session.IncomingSubgroupStream]bool
 	over    bool // the feed is ending: a stream the demux hands it late is cancelled
-	seen    atomic.Uint64
+	seen    uint64
 	changed chan struct{}
 	sends   sync.WaitGroup
 	done    *message.PublishDone // what ended the subscription, if a PUBLISH_DONE did
@@ -477,7 +476,7 @@ func (f *feed) take(s *session.IncomingSubgroupStream) {
 		return
 	}
 	f.streams[s] = true
-	f.seen.Add(1) // drain hears of it once it ends: a stream open keeps it pending
+	f.seen++ // drain hears of it once it ends: a stream open keeps it pending
 	f.sends.Go(func() {
 		defer f.ended(s)
 		for {
@@ -534,7 +533,7 @@ func (f *feed) drain(ctx context.Context, count uint64, closed <-chan struct{}) 
 func (f *feed) pending(count uint64) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.seen.Load() < count || len(f.streams) > 0
+	return f.seen < count || len(f.streams) > 0
 }
 
 // Watch is a process's watch of the namespaces under a prefix.

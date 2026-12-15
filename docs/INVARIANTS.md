@@ -58,13 +58,14 @@ relay unpublishes it or withdraws.
   advertisements over its courier to each node whose process the courier
   found, as a Sync in parts (`sync`), and again when that node's courier
   says hello (`hello`). A peer's advertisements are its last Sync and the
-  Updates since (`synced`, `updated`), and `apply` puts the difference in
-  the copy, each advertisement under its own address, so that a newer
-  incarnation's Sync replaces the older's advertisements. `syncs` and
-  `updates` cut them into parts that any link takes
+  Updates since. A Sync replaces the peer's advertisements, those of
+  an older incarnation included (`synced`, `apply`); an Update changes
+  only the keys it names (`updated`). Both publish only new or changed
+  entries (`publish`). `syncs` and `updates` cut them into parts that any
+  link takes
 - **Builds on:** proc's I01 (per-sender order), I21 (a monitor fires once,
   when it is due)
-- **Guards:** FuzzRelays, TestCodecRefuses, TestForgottenPeerKeepsConns, TestListenLate, TestPartsFitALink, TestRootTrack
+- **Guards:** FuzzRelays, TestCodecRefuses, TestForgottenPeerKeepsConns, TestListenLate, TestPartsFitALink, TestRootTrack, TestUpdateChanges
 - **FuzzRelays:** Copy, Peers
 - **Broken on purpose:** `updatesUntold` (a node's changes are not told to its peers): TestPartsFitALink, and 25 others; FuzzRelays (Copy, 4 s). `syncOnce` (a hello from a process already reached sends no Sync: a peer that lost this node's advertisements gets none again): TestForgottenPeerKeepsConns, and 8 others; FuzzRelays (Peers, 3 s). `emptyNoSync` (a node that advertises nothing sends no Sync): TestForgottenPeerKeepsConns, and 41 others; FuzzRelays (Peers, 3 s). `syncPartsAlone` (each part of a Sync is taken as the whole of it): TestPartsFitALink, and 2 others. `oneBigPart` (a Sync or an Update goes in one part, however large): TestPartsFitALink, and 1 other. `tooLargeKept` (a track too large to send keeps the version peers hold): TestCodecRefuses. `changeUntold` (a change does not wake the moq process): TestPartsFitALink, and 25 others; FuzzRelays (Copy, 2 s). `listenLate` (changes made before the moq process ran wait for the next): TestListenLate.
 
@@ -154,7 +155,7 @@ when the relay stops.
 - **Enforced by:** the copy is moq-go's `MemoryStore`, whose watches keep
   the contract; `stop` closes the store once the relay has stopped
 - **Builds on:** nothing of proc's
-- **Guards:** FuzzRelays, TestStoreContract
+- **Guards:** FuzzRelays, TestStoreContract, TestUpdateChanges
 - **FuzzRelays:** Watched, WatchEnd
 - **Broken on purpose:** `watchGap` (an event published as a watch starts is lost: the watch follows the copy a moment after its snapshot): TestStoreContract, and 1 other; FuzzRelays (Watched, 4 s). `slowWatcherDrops` (a watcher that falls behind loses an event and stays open): TestStoreContract. `watchesOutliveRelay` (a relay that stops leaves its store's watches open): FuzzRelays; FuzzRelays (WatchEnd, 2 s).
 

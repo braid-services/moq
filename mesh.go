@@ -675,6 +675,12 @@ func (s *mesh) apply(old, now *ads) {
 			_ = s.st.copy.UnpublishNamespace(ctx, was.Prefix, was.RelayAddr)
 		}
 	}
+	s.publish(old, now)
+}
+
+// publish puts only new or changed advertisements in the copy.
+func (s *mesh) publish(old, now *ads) {
+	ctx := context.Background()
 	for k, info := range now.tracks {
 		if was, ok := old.tracks[k]; !ok || !sameTrack(was, info) {
 			_ = s.st.copy.PublishTrack(ctx, info)
@@ -720,16 +726,7 @@ func (s *mesh) synced(from proc.PID, b *moqv1.Sync) {
 	}
 	if pr.incomingEnd != "" {
 		addr := relayAddr(proc.NodeID{Name: node, Incarnation: from.Incarnation})
-		for _, t := range b.GetTracks() {
-			if info, ok := trackInfo(t, addr); ok {
-				pr.incoming.tracks[info.Key] = info
-			}
-		}
-		for _, n := range b.GetNamespaces() {
-			if info, ok := namespaceInfo(n, addr); ok {
-				pr.incoming.spaces[namespaceKey(info.Prefix)] = info
-			}
-		}
+		pr.incoming.add(addr, b.GetTracks(), b.GetNamespaces())
 	}
 	if b.GetMore() {
 		return
@@ -759,30 +756,28 @@ func (s *mesh) updated(from proc.PID, b *moqv1.Update) {
 		return // before its Sync, over a courier a later Sync superseded, or of a relay not dialed
 	}
 	addr := relayAddr(pr.relay)
-	now := &ads{tracks: maps.Clone(pr.ads.tracks), spaces: maps.Clone(pr.ads.spaces)}
-	for _, t := range b.GetPublishedTracks() {
-		if info, ok := trackInfo(t, addr); ok {
-			now.tracks[info.Key] = info
-		}
-	}
+	added := newAds()
+	added.add(addr, b.GetPublishedTracks(), b.GetPublishedNamespaces())
+	// A withdrawal wins if the same key appears in both lists.
+	ctx := context.Background()
 	for _, t := range b.GetUnpublishedTracks() {
 		if info, ok := trackInfo(t, addr); ok {
-			delete(now.tracks, info.Key)
-		}
-	}
-	for _, n := range b.GetPublishedNamespaces() {
-		if info, ok := namespaceInfo(n, addr); ok {
-			now.spaces[namespaceKey(info.Prefix)] = info
+			delete(added.tracks, info.Key)
+			delete(pr.ads.tracks, info.Key)
+			_ = s.st.copy.UnpublishTrack(ctx, info.Key, addr)
 		}
 	}
 	for _, n := range b.GetUnpublishedNamespaces() {
 		if info, ok := namespaceInfo(n, addr); ok {
-			delete(now.spaces, namespaceKey(info.Prefix))
+			k := namespaceKey(info.Prefix)
+			delete(added.spaces, k)
+			delete(pr.ads.spaces, k)
+			_ = s.st.copy.UnpublishNamespace(ctx, info.Prefix, addr)
 		}
 	}
-	old := pr.ads
-	s.locked(func() { pr.ads = now })
-	s.apply(old, now)
+	s.publish(pr.ads, added)
+	maps.Copy(pr.ads.tracks, added.tracks)
+	maps.Copy(pr.ads.spaces, added.spaces)
 }
 
 func (s *mesh) down(d proc.Down) {
