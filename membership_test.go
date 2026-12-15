@@ -166,8 +166,8 @@ func TestLateWriteAfterUnlist(t *testing.T) {
 		a, cn := c.Node("a"), c.Node("c")
 		nw := newNetwork()
 		mem := &members{up: []proc.Member{selected("a"), selected("c")}}
+		rc := start(t, nw, cn, "c") // c does not ask a: a's first hello must find it
 		ra := run(t, a, moq.Config{Listener: nw.listen("a"), Endpoint: "a", Dial: nw.dial, Membership: mem, Select: takesSelected})
-		rc := start(t, nw, cn, "c")
 		announce(t, connect(t, rc), "room", "c")
 		synctest.Wait()
 		wantPeers(t, a, ra, "c synced")

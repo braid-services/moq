@@ -128,6 +128,95 @@ func TestProcessesAcrossNodes(t *testing.T) {
 	})
 }
 
+// A namespace with no fields names the root, in a Sync and an Update.
+// Guards I01.
+func TestRootTrack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := proctest.New(t, "a", "b", "c")
+		nw := newNetwork()
+		a := start(t, nw, c.Node("a"), "a")
+		b := start(t, nw, c.Node("b"), "b", "a")
+		synctest.Wait()
+		_, pub := publisher(t, c.Node("a"), a, moq.Track{Name: "root"})
+		synctest.Wait()
+		advertised(t, b, "a /", "a / root ")
+		late := start(t, nw, c.Node("c"), "c", "a")
+		synctest.Wait()
+		advertised(t, late, "a /", "a / root ")
+		if err := pub.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		advertised(t, b)
+		advertised(t, late)
+	})
+}
+
+// Subscribe waits for the feed to take streams and datagrams.
+// Guards I14.
+func TestSubscribeReady(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _, rs := cluster(t)
+		_, pub := publisher(t, c.Node("a"), rs["a"], cam)
+		synctest.Wait()
+		gate := make(chan struct{})
+		defer moq.DelaySpawns(gate)()
+		_, got, subs := subscriber(t, c.Node("b"), rs["b"], cam)
+		synctest.Wait()
+		select {
+		case <-subs:
+			close(gate)
+			t.Fatal("Subscribe returned before its process ran")
+		default:
+		}
+		close(gate)
+		next(t, subs)
+		if err := pub.SendDatagram(&message.ObjectDatagram{ObjectPayload: []byte("first")}); err != nil {
+			t.Fatal(err)
+		}
+		is(t, "first datagram", next(t, got), "first")
+		write(t, pub.Publication, 1, "second")
+		is(t, "first stream", next(t, got), "second")
+	})
+}
+
+// A Subscribe cancelled while the feed starts leaves no objects or Down.
+// Guards I15.
+func TestSubscribeCancelledBeforeReady(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _, rs := cluster(t)
+		_, pub := publisher(t, c.Node("a"), rs["a"], cam)
+		synctest.Wait()
+		gate := make(chan struct{})
+		defer moq.DelaySpawns(gate)()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		errs := make(chan error, 1)
+		_, got := hear(t, c.Node("b"), func(p *proc.Process[proto.Message]) error {
+			_, err := rs["b"].Subscribe(ctx, p, cam)
+			errs <- err
+			return nil
+		})
+		synctest.Wait()
+		write(t, pub.Publication, 0, "parked")
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		close(gate)
+		if err := next(t, errs); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Subscribe: %v, want context.Canceled", err)
+		}
+		synctest.Wait()
+		select {
+		case s := <-got:
+			t.Errorf("received %q after Subscribe failed", s)
+		default:
+		}
+		is(t, "subscriptions", inspect(t, c.Node("b"), rs["b"])["subscriptions"], "0")
+		is(t, "parked streams", moq.Parked(rs["b"]), 0)
+	})
+}
+
 // Each object a publisher writes before it ends the track reaches the
 // subscriber, and then the Down.
 func TestObjectsBeforeDown(t *testing.T) {
@@ -298,6 +387,16 @@ func TestSubscribeRefuses(t *testing.T) {
 				t.Errorf("a process of *emptypb.Empty: %v, want proc.ErrType", err)
 			}
 		}
+		if _, err := c.Node("b").Spawn(func(p *proc.Process[*moqv1.Announced]) error {
+			_, err := rs["b"].Watch(t.Context(), p, ns("video"))
+			errs <- err
+			return nil
+		}, proc.WithMailboxLimit(1)); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-errs; err == nil || !strings.Contains(err.Error(), "unbounded mailbox") {
+			t.Errorf("watch with a bounded mailbox: %v", err)
+		}
 		a := c.Node("a")
 		for what, fn := range map[string]func(p *proc.Process[proto.Message]) error{
 			"publish": func(p *proc.Process[proto.Message]) error { _, err := rs["b"].Publish(t.Context(), p, cam); return err },
@@ -334,6 +433,38 @@ func TestWatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		is(t, "b's watch", next(t, got), "-/video")
+	})
+}
+
+// Neither the caller's prefix nor a previous delivery belongs to the watch.
+// Guards I16.
+func TestWatchOwnsPrefix(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _, rs := cluster(t)
+		prefix := ns("video")
+		first := make(chan string, 1)
+		_, got := hear(t, c.Node("b"), func(p *proc.Process[proto.Message]) error {
+			if _, err := rs["b"].Watch(t.Context(), p, prefix); err != nil {
+				return err
+			}
+			m, err := p.Receive()
+			if err != nil {
+				return err
+			}
+			ns := m.Body.(*moqv1.Announced).Namespace
+			first <- spaceString(ns)
+			ns[0][0] = 'b'
+			return nil
+		})
+		synctest.Wait()
+		prefix[0][0] = 'a'
+		_, pub := publisher(t, c.Node("a"), rs["a"], moq.Track{Namespace: ns("video", "one"), Name: "cam"})
+		is(t, "announced", next(t, first), "/video/one")
+		synctest.Wait()
+		if err := pub.Close(); err != nil {
+			t.Fatal(err)
+		}
+		is(t, "withdrawn", next(t, got), "-/video/one")
 	})
 }
 

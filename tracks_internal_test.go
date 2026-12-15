@@ -445,7 +445,7 @@ func TestFeedEnds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f := &feed{o: o, sub: sub, to: to}
+		f := &feed{o: o, sub: sub, to: to, ready: make(chan struct{})}
 		ctx, cancel := context.WithCancel(t.Context())
 		ran := make(chan error, 1)
 		if _, err := n.Spawn(func(fp *proc.Process[proto.Message]) error {

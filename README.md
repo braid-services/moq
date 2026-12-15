@@ -124,7 +124,8 @@ for {
   `sub.Cancel(q)` no Down comes.
 - `Watch` sends a `*moqv1.Announced` for each namespace under a prefix
   that any node publishes, then for its end (`Done`). Each watch has a
-  session of its own.
+  session of its own. The watcher needs an unbounded mailbox: a full
+  one would silently drop announcements.
 - A name moq-go cannot carry is refused before it is sent: more than 32
   namespace fields, an empty field, or more than 4096 bytes. So is a
   process of another node, or one whose mailbox cannot take what it would

@@ -549,11 +549,11 @@ func TestDialFails(t *testing.T) {
 }
 
 // A dial that a newer incarnation of its node overtakes is closed, and
-// fails, though its node was forgotten before it returned.
+// fails even after the node is forgotten and its wait pruned.
 // Guards I08.
 func TestDialOvertakenForgotten(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c := proctest.New(t, "a", "b")
+		c := proctest.New(t, "a", "b", "c")
 		nw := newNetwork()
 		start(t, nw, c.Node("a"), "a", "b")
 		member := func() proc.Member {
@@ -588,6 +588,9 @@ func TestDialOvertakenForgotten(t *testing.T) {
 		start(t, nw, c.Restart("a"), "a2", "b")
 		synctest.Wait()
 		mem.emit(member(), false)
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		mem.emit(selected("c"), true) // c has no relay: its loss prunes a's wait
 		synctest.Wait()
 		close(gate)
 		if err := next(t, dialed); err == nil {
@@ -712,12 +715,13 @@ func TestRelayHooksKept(t *testing.T) {
 		c := proctest.New(t, "a", "b")
 		nw := newNetwork()
 		app := message.Token{AliasType: message.AliasTypeUseValue, TokenType: 7, TokenValue: []byte("app")}
+		opts := []session.Option{session.WithSetupToken(app), nil}
 		log := &tokenLog{}
 		rs := map[string]*moq.Relay{}
 		for _, name := range []string{"a", "b"} {
 			rc := relay.Config{
 				UpstreamSessionOptions: func(string) []session.Option {
-					return []session.Option{session.WithSetupToken(app)}
+					return opts[:1]
 				},
 				PeerRelay: func(sess *session.Session) bool {
 					toks := sess.SetupTokens()
@@ -742,6 +746,9 @@ func TestRelayHooksKept(t *testing.T) {
 		}
 
 		subscribe(t, dialClient(t, nw, "b"), "cam1", []string{"video"})
+		if opts[1] != nil {
+			t.Error("adding moq's token wrote into the application's options")
+		}
 		log.mu.Lock()
 		defer log.mu.Unlock()
 		if len(log.seen) != 1 || len(log.seen[0]) != 2 || log.seen[0][0].Type != app.TokenType ||

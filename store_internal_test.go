@@ -161,7 +161,7 @@ func TestCodecRefuses(t *testing.T) {
 	}
 	big := []byte(strings.Repeat("x", wire.MaxFullTrackNameBytes))
 	for what, tr := range map[string]*moqv1.Track{
-		"no namespace":    {Name: []byte("cam1")},
+		"an empty field":  {Namespace: [][]byte{nil}, Name: []byte("cam1")},
 		"33 fields":       {Namespace: long, Name: []byte("cam1")},
 		"too long a name": {Namespace: [][]byte{[]byte("video")}, Name: big},
 	} {
@@ -169,7 +169,7 @@ func TestCodecRefuses(t *testing.T) {
 			t.Errorf("a track of %s taken", what)
 		}
 	}
-	for what, prefix := range map[string][][]byte{"33 fields": long, "too many bytes": {big, []byte("x")}} {
+	for what, prefix := range map[string][][]byte{"an empty field": {nil}, "33 fields": long, "too many bytes": {big, []byte("x")}} {
 		if _, ok := namespaceInfo(&moqv1.Namespace{Prefix: prefix}, "b"); ok {
 			t.Errorf("a namespace of %s taken", what)
 		}
