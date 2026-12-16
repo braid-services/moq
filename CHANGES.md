@@ -1,6 +1,17 @@
 # Changes
 
-## Unreleased
+## v0.6.0 (2026-12-16)
+
+The relay messages are unchanged. As in v0.5.0, moq-go is `draft-22` at
+05f4241, implementing draft-ietf-moq-transport-22.
+
+Requires [proc v0.6.0](https://github.com/braid-services/proc/releases/tag/v0.6.0).
+Its wire is compatible with v0.5.0, but `proc.Info` now contains a slice.
+Compare individual fields and use `proc.PID` rather than `proc.Info` as a map key.
+
+```sh
+go get braid.services/moq@v0.6.0
+```
 
 ### Breaking
 
