@@ -48,6 +48,7 @@ func TestTrackFlow(t *testing.T) {
 		publisher, incoming := only(a.Upstream), only(a.Downstream)
 		dialled, subscriber := only(b.Upstream), only(b.Downstream)
 		if publisher.PeerRelay || subscriber.PeerRelay || !incoming.PeerRelay || incoming.RelayAddr != "" ||
+			incoming.ReportedRelay != c.Node("b").ID().String() || dialled.ReportedRelay != "" ||
 			!dialled.PeerRelay || dialled.RelayAddr != c.Node("a").ID().String() || !subscriber.Forward {
 			t.Fatalf("origin: %v; edge: %v", a, b)
 		}

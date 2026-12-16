@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	braid.services/proc v0.6.0
-	github.com/floatdrop/moq-go v0.0.0-20261216110007-8b3509d2c71b
+	github.com/floatdrop/moq-go v0.0.0-20261216133054-0d93cfd87041
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
 )

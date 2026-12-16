@@ -112,4 +112,49 @@ message FlowLeg {
   bool shared = 6;
   uint64 dropped = 7;
   uint64 stream_resets = 8;
+  // Opaque within this relay process. Absent on older relays.
+  uint64 session_id = 9;
+  // Unverified node name and incarnation (a#2) declared by an incoming peer.
+  string reported_relay = 10;
+}
+
+// ListSessions answers with a SessionPage ordered by session ID.
+message ListSessions {
+  uint64 after = 1; // exclusive session ID, zero for the first page
+}
+
+message SessionPage {
+  uint64 total = 1; // all open connections on this relay, even idle ones
+  repeated SessionInfo sessions = 2;
+  bool more = 3;
+}
+
+message SessionInfo {
+  uint64 id = 1;
+  int64 age_millis = 2;
+  bool in_process = 3;
+  bool peer_relay = 4;
+  string relay_addr = 5; // a dialled peer only
+  uint64 upstream = 6; // all active registrations feeding the relay
+  uint64 downstream = 7; // all active registrations served by the relay
+  // Unverified, as in FlowLeg. Never a discovery address.
+  string reported_relay = 8;
+}
+
+// GetSession answers with a SessionDetail ordered by subscription ID.
+message GetSession {
+  uint64 id = 1;
+  uint64 after = 2; // exclusive subscription ID, zero for the first page
+}
+
+message SessionDetail {
+  SessionInfo session = 1; // absent if the session has ended or is unknown
+  repeated SessionRegistration registrations = 2;
+  bool more = 3;
+}
+
+message SessionRegistration {
+  DirectoryName key = 1;
+  bool upstream = 2;
+  FlowLeg leg = 3;
 }

@@ -34,13 +34,18 @@ func trackFlow(f relay.TrackFlow) *moqv1.TrackFlow {
 	return out
 }
 
+func flowLeg(leg relay.FlowLeg) *moqv1.FlowLeg {
+	return &moqv1.FlowLeg{
+		Id: leg.ID, SessionId: leg.SessionID, Forward: leg.Forward, PeerRelay: leg.PeerRelay, RelayAddr: leg.RelayAddr,
+		ReportedRelay: leg.ReportedRelay,
+		Objects:       leg.Objects, Shared: leg.Shared, Dropped: leg.Dropped, StreamResets: leg.StreamResets,
+	}
+}
+
 func flowSide(s relay.FlowSide) *moqv1.FlowSide {
 	out := &moqv1.FlowSide{Total: uint64(s.Total)}
 	for _, leg := range s.Legs {
-		out.Legs = append(out.Legs, &moqv1.FlowLeg{
-			Id: leg.ID, Forward: leg.Forward, PeerRelay: leg.PeerRelay, RelayAddr: leg.RelayAddr,
-			Objects: leg.Objects, Shared: leg.Shared, Dropped: leg.Dropped, StreamResets: leg.StreamResets,
-		})
+		out.Legs = append(out.Legs, flowLeg(leg))
 	}
 	// Reserve 128 bytes for the nine traffic counters and all message headers.
 	for proto.Size(out) > (pageBytes-128)/2 {

@@ -424,12 +424,21 @@ bug flowUnbounded - flow.go 's/proto\.Size\(out\) > \(pageBytes-128\)\/2/proto.S
 bug flowLostBytes - flow.go 's/PayloadBytes: t\.PayloadBytes/PayloadBytes: t.Received/'
 bug flowSlowLost - flow.go 's/SlowResets: t\.SlowResets/SlowResets: 0/'
 
+# I20
+bug sessionLost - flow.go 's/SessionId: leg\.SessionID/SessionId: 0/'
+bug sessionCursor - $mesh 's/GetSession\(b\.GetId\(\), b\.GetAfter\(\)\)/GetSession(b.GetId(), 0)/'
+bug sessionUnbounded - sessions.go 's/for proto\.Size\(out\) > pageBytes(?= \{\n\t\tout\.More = true\n\t\tout\.Registrations)/for false/'
+
 # I12
 # The sessions a relay dials to another node's are not marked: two relays
 # that both advertise a namespace ask each other for its tracks without end.
-bug peersUnmarked Refused $moq 's/return append\(slices\.Clip\(all\), session\.WithSetupToken\(peerToken\)\)/return all/'
+bug peersUnmarked Refused $moq 's/return append\(slices\.Clip\(all\), session\.WithSetupToken\(peerToken\), session\.WithSetupToken\(name\)\)/return append(slices.Clip(all), session.WithSetupToken(name))/'
 # A session marked as a peer relay's is not taken for one.
 bug peersUnrecognized Refused $moq 's/return slices\.ContainsFunc\(sess\.SetupTokens\(\)/return false \&\& slices.ContainsFunc(sess.SetupTokens()/'
+# An inbound peer's name is missing, accepted twice or presented as a dialled peer.
+bug peerUnnamed - flow.go 's/ReportedRelay: leg\.ReportedRelay/ReportedRelay: ""/'
+bug peerDuplicate - $moq 's/reported != "" \|\| i <= 0/i <= 0/'
+bug peerTrusted - sessions.go 's/RelayAddr: s\.RelayAddr/RelayAddr: s.ReportedRelay/'
 # The UpstreamSessionOptions of Config.Relay go unsent.
 bug appOptionsDropped - $moq 's/\t\tif opts != nil \{\n\t\t\tall = opts\(relayAddr\)\n\t\t\}\n//'
 # The PeerRelay of Config.Relay goes unasked.

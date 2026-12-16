@@ -7,6 +7,8 @@ import (
 	"math"
 	"net"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,13 +69,15 @@ type Config struct {
 	// times as long, and how long after the membership watch ends it is
 	// started again. Default 1s.
 	Retry time.Duration
-	// Relay configures the relay. moq sets its Discovery, RelayAddr and
-	// Dialer, which must be unset. It adds to UpstreamSessionOptions and
+	// Relay configures the relay. moq sets Discovery, RelayAddr, Dialer
+	// and ReportedRelay, which must be unset. It adds to UpstreamSessionOptions and
 	// PeerRelay: a session the relay dials to another node's carries an
 	// AUTHORIZATION TOKEN of Token Type 0 and value "braid.moq.peer", and a
 	// session that carries one is taken for a peer relay's, whose requests
-	// are served from the relay's own publishers only. An Authorizer that
-	// reads a session's SetupTokens finds it beside the application's.
+	// are served from the relay's own publishers only. A second Type 0 token
+	// carries "braid.moq.node:" and the dialler's node#incarnation for
+	// inspection only. Neither proves identity. An Authorizer sees both
+	// beside the application's tokens in SetupTokens.
 	Relay relay.Config
 }
 
@@ -98,8 +102,8 @@ func Start(n *proc.Node, cfg Config) (_ *Relay, err error) {
 		}
 	}()
 	switch {
-	case cfg.Relay.Discovery != nil || cfg.Relay.RelayAddr != "" || cfg.Relay.Dialer != nil:
-		return nil, errors.New("moq: start: Config.Relay sets Discovery, RelayAddr or Dialer, which moq sets")
+	case cfg.Relay.Discovery != nil || cfg.Relay.RelayAddr != "" || cfg.Relay.Dialer != nil || cfg.Relay.ReportedRelay != nil:
+		return nil, errors.New("moq: start: Config.Relay sets Discovery, RelayAddr, Dialer or ReportedRelay, which moq sets")
 	case slices.Contains(cfg.Peers, ""):
 		return nil, errors.New("moq: start: an empty name in Peers")
 	case cfg.Endpoint != "" && cfg.Listener == nil:
@@ -117,7 +121,8 @@ func Start(n *proc.Node, cfg Config) (_ *Relay, err error) {
 	m := newMesh(n, cfg, st)
 	rc := cfg.Relay
 	rc.Discovery, rc.RelayAddr, rc.Dialer = st, st.here, m.dial
-	rc.UpstreamSessionOptions, rc.PeerRelay = marked(rc.UpstreamSessionOptions), peerRelay(rc.PeerRelay)
+	rc.UpstreamSessionOptions = marked(st.here, rc.UpstreamSessionOptions)
+	rc.PeerRelay, rc.ReportedRelay = peerRelay(rc.PeerRelay), reportedRelay
 	rc.Metrics = m.counts.wrap(rc.Metrics)
 	m.relay = relay.New(listener, rc)
 	a, err := n.Spawn(m.run, proc.WithName(Name), proc.WithLabel(Label), proc.WithInspect(m.inspect))
@@ -131,14 +136,17 @@ func Start(n *proc.Node, cfg Config) (_ *Relay, err error) {
 // 0 is "negotiated out-of-band" (§8.9), here among moq's relays.
 var peerToken = message.Token{AliasType: message.AliasTypeUseValue, TokenValue: []byte("braid.moq.peer")}
 
-// marked adds peerToken to the options of opts.
-func marked(opts func(relayAddr string) []session.Option) func(string) []session.Option {
+const nodePrefix = "braid.moq.node:"
+
+// marked keeps the role marker independent of the name (§9.1.4).
+func marked(here string, opts func(relayAddr string) []session.Option) func(string) []session.Option {
+	name := message.Token{AliasType: message.AliasTypeUseValue, TokenValue: []byte(nodePrefix + here)}
 	return func(relayAddr string) []session.Option {
 		var all []session.Option
 		if opts != nil {
 			all = opts(relayAddr)
 		}
-		return append(slices.Clip(all), session.WithSetupToken(peerToken))
+		return append(slices.Clip(all), session.WithSetupToken(peerToken), session.WithSetupToken(name))
 	}
 }
 
@@ -150,6 +158,31 @@ func peerRelay(peer func(*session.Session) bool) func(*session.Session) bool {
 			return tok.Type == peerToken.TokenType && string(tok.Value) == string(peerToken.TokenValue)
 		}) || peer != nil && peer(sess)
 	}
+}
+
+// reportedRelay accepts one canonical proc.NodeID, never a discovery address.
+func reportedRelay(sess *session.Session) string {
+	var reported string
+	for _, tok := range sess.SetupTokens() {
+		addr, ok := strings.CutPrefix(string(tok.Value), nodePrefix)
+		if tok.Type != 0 || !ok {
+			continue
+		}
+		i := strings.LastIndexByte(addr, '#')
+		if reported != "" || i <= 0 || i > 16<<10 {
+			return ""
+		}
+		name := addr[:i]
+		if strings.TrimSpace(name) != name || strings.IndexFunc(name, func(r rune) bool { return r < ' ' || r > '~' }) >= 0 {
+			return ""
+		}
+		inc, err := strconv.ParseUint(addr[i+1:], 10, 64)
+		if err != nil || inc == 0 || relayAddr(proc.NodeID{Name: name, Incarnation: inc}) != addr {
+			return ""
+		}
+		reported = addr
+	}
+	return reported
 }
 
 // PID is the moq process.

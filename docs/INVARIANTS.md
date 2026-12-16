@@ -282,7 +282,7 @@ options.
   for a peer relay's (`peerRelay`), whose requests moq-go serves from the
   relay's own publishers
 - **Builds on:** moq-go's `relay.Config.PeerRelay`
-- **Guards:** FuzzRelays, TestPeerTokenExact, TestRelayHooksKept
+- **Guards:** FuzzRelays, TestPeerTokenExact, TestRelayHooksKept, TestReportedRelay
 - **Broken on purpose:** `peersUnmarked` (the sessions a relay dials to another node's are not marked: two relays that both advertise a namespace ask each other for its tracks without end): TestRelayHooksKept, and 1 other; FuzzRelays (Refused, 3 s). `peersUnrecognized` (a session marked as a peer relay's is not taken for one): TestPeerTokenExact, and 1 other; FuzzRelays (Refused, 3 s). `appOptionsDropped` (the UpstreamSessionOptions of Config.Relay go unsent): TestRelayHooksKept. `appPeerIgnored` (the PeerRelay of Config.Relay goes unasked): TestRelayHooksKept.
 
 ## I13 A publication is held by its process
@@ -426,3 +426,15 @@ activity at this relay for the lifetime of the local entry, not deliveries.
 - **Builds on:** moq-go's `Relay.TrackFlow`; I04 for discovery addresses
 - **Guards:** TestTrackFlow, TestTrackFlowBounds
 - **Broken on purpose:** `flowWrongNamespace` (the tuple is lost): TestTrackFlow. `flowUnbounded` (long addresses exceed the budget): TestTrackFlowBounds. `flowLostBytes` (wrong payload count): TestTrackFlow. `flowSlowLost` (slow resets omitted): TestTrackFlowBounds.
+
+## I20 Session inspection is local and counts active registrations only
+
+An open connection may have no registrations. Each registration has the
+same session ID and leg as in its track flow. Pages count all rows and
+return at most 16 and 48 KiB, strictly after the cursor. An inbound
+peer can report a name and incarnation, never a discovery address.
+
+- **Enforced by:** `sessionPage`, `sessionDetail`, `flowLeg`, `reportedRelay`
+- **Builds on:** moq-go's `Relay.ListSessions` and `Relay.GetSession`
+- **Guards:** TestSessions, TestSessionBounds, TestReportedRelay
+- **Broken on purpose:** `sessionLost` (leg loses its connection): TestSessions. `sessionCursor` (cursor ignored): TestSessions. `sessionUnbounded` (oversized reply): TestSessionBounds. `peerUnnamed` (name omitted): TestTrackFlow. `peerDuplicate` (conflicting claims): TestReportedRelay. `peerTrusted` (claim used as address): TestReportedRelay.

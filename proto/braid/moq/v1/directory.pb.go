@@ -785,9 +785,13 @@ type FlowLeg struct {
 	// Accepted upstream, enqueued downstream.
 	Objects uint64 `protobuf:"varint,5,opt,name=objects,proto3" json:"objects,omitempty"`
 	// The upstream alias is shared; no leg count is available.
-	Shared        bool   `protobuf:"varint,6,opt,name=shared,proto3" json:"shared,omitempty"`
-	Dropped       uint64 `protobuf:"varint,7,opt,name=dropped,proto3" json:"dropped,omitempty"`
-	StreamResets  uint64 `protobuf:"varint,8,opt,name=stream_resets,json=streamResets,proto3" json:"stream_resets,omitempty"`
+	Shared       bool   `protobuf:"varint,6,opt,name=shared,proto3" json:"shared,omitempty"`
+	Dropped      uint64 `protobuf:"varint,7,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	StreamResets uint64 `protobuf:"varint,8,opt,name=stream_resets,json=streamResets,proto3" json:"stream_resets,omitempty"`
+	// Opaque within this relay process. Absent on older relays.
+	SessionId uint64 `protobuf:"varint,9,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Unverified node name and incarnation (a#2) declared by an incoming peer.
+	ReportedRelay string `protobuf:"bytes,10,opt,name=reported_relay,json=reportedRelay,proto3" json:"reported_relay,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -878,6 +882,399 @@ func (x *FlowLeg) GetStreamResets() uint64 {
 	return 0
 }
 
+func (x *FlowLeg) GetSessionId() uint64 {
+	if x != nil {
+		return x.SessionId
+	}
+	return 0
+}
+
+func (x *FlowLeg) GetReportedRelay() string {
+	if x != nil {
+		return x.ReportedRelay
+	}
+	return ""
+}
+
+// ListSessions answers with a SessionPage ordered by session ID.
+type ListSessions struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	After         uint64                 `protobuf:"varint,1,opt,name=after,proto3" json:"after,omitempty"` // exclusive session ID, zero for the first page
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSessions) Reset() {
+	*x = ListSessions{}
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSessions) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSessions) ProtoMessage() {}
+
+func (x *ListSessions) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSessions.ProtoReflect.Descriptor instead.
+func (*ListSessions) Descriptor() ([]byte, []int) {
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListSessions) GetAfter() uint64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+type SessionPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Total         uint64                 `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"` // all open connections on this relay, even idle ones
+	Sessions      []*SessionInfo         `protobuf:"bytes,2,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	More          bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionPage) Reset() {
+	*x = SessionPage{}
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionPage) ProtoMessage() {}
+
+func (x *SessionPage) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionPage.ProtoReflect.Descriptor instead.
+func (*SessionPage) Descriptor() ([]byte, []int) {
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SessionPage) GetTotal() uint64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *SessionPage) GetSessions() []*SessionInfo {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *SessionPage) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
+type SessionInfo struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	AgeMillis  int64                  `protobuf:"varint,2,opt,name=age_millis,json=ageMillis,proto3" json:"age_millis,omitempty"`
+	InProcess  bool                   `protobuf:"varint,3,opt,name=in_process,json=inProcess,proto3" json:"in_process,omitempty"`
+	PeerRelay  bool                   `protobuf:"varint,4,opt,name=peer_relay,json=peerRelay,proto3" json:"peer_relay,omitempty"`
+	RelayAddr  string                 `protobuf:"bytes,5,opt,name=relay_addr,json=relayAddr,proto3" json:"relay_addr,omitempty"` // a dialled peer only
+	Upstream   uint64                 `protobuf:"varint,6,opt,name=upstream,proto3" json:"upstream,omitempty"`                   // all active registrations feeding the relay
+	Downstream uint64                 `protobuf:"varint,7,opt,name=downstream,proto3" json:"downstream,omitempty"`               // all active registrations served by the relay
+	// Unverified, as in FlowLeg. Never a discovery address.
+	ReportedRelay string `protobuf:"bytes,8,opt,name=reported_relay,json=reportedRelay,proto3" json:"reported_relay,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionInfo) Reset() {
+	*x = SessionInfo{}
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionInfo) ProtoMessage() {}
+
+func (x *SessionInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionInfo.ProtoReflect.Descriptor instead.
+func (*SessionInfo) Descriptor() ([]byte, []int) {
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SessionInfo) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *SessionInfo) GetAgeMillis() int64 {
+	if x != nil {
+		return x.AgeMillis
+	}
+	return 0
+}
+
+func (x *SessionInfo) GetInProcess() bool {
+	if x != nil {
+		return x.InProcess
+	}
+	return false
+}
+
+func (x *SessionInfo) GetPeerRelay() bool {
+	if x != nil {
+		return x.PeerRelay
+	}
+	return false
+}
+
+func (x *SessionInfo) GetRelayAddr() string {
+	if x != nil {
+		return x.RelayAddr
+	}
+	return ""
+}
+
+func (x *SessionInfo) GetUpstream() uint64 {
+	if x != nil {
+		return x.Upstream
+	}
+	return 0
+}
+
+func (x *SessionInfo) GetDownstream() uint64 {
+	if x != nil {
+		return x.Downstream
+	}
+	return 0
+}
+
+func (x *SessionInfo) GetReportedRelay() string {
+	if x != nil {
+		return x.ReportedRelay
+	}
+	return ""
+}
+
+// GetSession answers with a SessionDetail ordered by subscription ID.
+type GetSession struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	After         uint64                 `protobuf:"varint,2,opt,name=after,proto3" json:"after,omitempty"` // exclusive subscription ID, zero for the first page
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSession) Reset() {
+	*x = GetSession{}
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSession) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSession) ProtoMessage() {}
+
+func (x *GetSession) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSession.ProtoReflect.Descriptor instead.
+func (*GetSession) Descriptor() ([]byte, []int) {
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetSession) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *GetSession) GetAfter() uint64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+type SessionDetail struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       *SessionInfo           `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"` // absent if the session has ended or is unknown
+	Registrations []*SessionRegistration `protobuf:"bytes,2,rep,name=registrations,proto3" json:"registrations,omitempty"`
+	More          bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionDetail) Reset() {
+	*x = SessionDetail{}
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionDetail) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionDetail) ProtoMessage() {}
+
+func (x *SessionDetail) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionDetail.ProtoReflect.Descriptor instead.
+func (*SessionDetail) Descriptor() ([]byte, []int) {
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SessionDetail) GetSession() *SessionInfo {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *SessionDetail) GetRegistrations() []*SessionRegistration {
+	if x != nil {
+		return x.Registrations
+	}
+	return nil
+}
+
+func (x *SessionDetail) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
+type SessionRegistration struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           *DirectoryName         `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Upstream      bool                   `protobuf:"varint,2,opt,name=upstream,proto3" json:"upstream,omitempty"`
+	Leg           *FlowLeg               `protobuf:"bytes,3,opt,name=leg,proto3" json:"leg,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionRegistration) Reset() {
+	*x = SessionRegistration{}
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionRegistration) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionRegistration) ProtoMessage() {}
+
+func (x *SessionRegistration) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionRegistration.ProtoReflect.Descriptor instead.
+func (*SessionRegistration) Descriptor() ([]byte, []int) {
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SessionRegistration) GetKey() *DirectoryName {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *SessionRegistration) GetUpstream() bool {
+	if x != nil {
+		return x.Upstream
+	}
+	return false
+}
+
+func (x *SessionRegistration) GetLeg() *FlowLeg {
+	if x != nil {
+		return x.Leg
+	}
+	return nil
+}
+
 var File_braid_moq_v1_directory_proto protoreflect.FileDescriptor
 
 const file_braid_moq_v1_directory_proto_rawDesc = "" +
@@ -939,7 +1336,7 @@ const file_braid_moq_v1_directory_proto_rawDesc = "" +
 	"slowResets\"K\n" +
 	"\bFlowSide\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x04R\x05total\x12)\n" +
-	"\x04legs\x18\x02 \x03(\v2\x15.braid.moq.v1.FlowLegR\x04legs\"\xe2\x01\n" +
+	"\x04legs\x18\x02 \x03(\v2\x15.braid.moq.v1.FlowLegR\x04legs\"\xa8\x02\n" +
 	"\aFlowLeg\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x18\n" +
 	"\aforward\x18\x02 \x01(\bR\aforward\x12\x1d\n" +
@@ -950,7 +1347,44 @@ const file_braid_moq_v1_directory_proto_rawDesc = "" +
 	"\aobjects\x18\x05 \x01(\x04R\aobjects\x12\x16\n" +
 	"\x06shared\x18\x06 \x01(\bR\x06shared\x12\x18\n" +
 	"\adropped\x18\a \x01(\x04R\adropped\x12#\n" +
-	"\rstream_resets\x18\b \x01(\x04R\fstreamResetsB-Z+braid.services/moq/proto/braid/moq/v1;moqv1b\x06proto3"
+	"\rstream_resets\x18\b \x01(\x04R\fstreamResets\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\t \x01(\x04R\tsessionId\x12%\n" +
+	"\x0ereported_relay\x18\n" +
+	" \x01(\tR\rreportedRelay\"$\n" +
+	"\fListSessions\x12\x14\n" +
+	"\x05after\x18\x01 \x01(\x04R\x05after\"n\n" +
+	"\vSessionPage\x12\x14\n" +
+	"\x05total\x18\x01 \x01(\x04R\x05total\x125\n" +
+	"\bsessions\x18\x02 \x03(\v2\x19.braid.moq.v1.SessionInfoR\bsessions\x12\x12\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more\"\xfc\x01\n" +
+	"\vSessionInfo\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1d\n" +
+	"\n" +
+	"age_millis\x18\x02 \x01(\x03R\tageMillis\x12\x1d\n" +
+	"\n" +
+	"in_process\x18\x03 \x01(\bR\tinProcess\x12\x1d\n" +
+	"\n" +
+	"peer_relay\x18\x04 \x01(\bR\tpeerRelay\x12\x1d\n" +
+	"\n" +
+	"relay_addr\x18\x05 \x01(\tR\trelayAddr\x12\x1a\n" +
+	"\bupstream\x18\x06 \x01(\x04R\bupstream\x12\x1e\n" +
+	"\n" +
+	"downstream\x18\a \x01(\x04R\n" +
+	"downstream\x12%\n" +
+	"\x0ereported_relay\x18\b \x01(\tR\rreportedRelay\"2\n" +
+	"\n" +
+	"GetSession\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x14\n" +
+	"\x05after\x18\x02 \x01(\x04R\x05after\"\xa1\x01\n" +
+	"\rSessionDetail\x123\n" +
+	"\asession\x18\x01 \x01(\v2\x19.braid.moq.v1.SessionInfoR\asession\x12G\n" +
+	"\rregistrations\x18\x02 \x03(\v2!.braid.moq.v1.SessionRegistrationR\rregistrations\x12\x12\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more\"\x89\x01\n" +
+	"\x13SessionRegistration\x12-\n" +
+	"\x03key\x18\x01 \x01(\v2\x1b.braid.moq.v1.DirectoryNameR\x03key\x12\x1a\n" +
+	"\bupstream\x18\x02 \x01(\bR\bupstream\x12'\n" +
+	"\x03leg\x18\x03 \x01(\v2\x15.braid.moq.v1.FlowLegR\x03legB-Z+braid.services/moq/proto/braid/moq/v1;moqv1b\x06proto3"
 
 var (
 	file_braid_moq_v1_directory_proto_rawDescOnce sync.Once
@@ -964,7 +1398,7 @@ func file_braid_moq_v1_directory_proto_rawDescGZIP() []byte {
 	return file_braid_moq_v1_directory_proto_rawDescData
 }
 
-var file_braid_moq_v1_directory_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_braid_moq_v1_directory_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_braid_moq_v1_directory_proto_goTypes = []any{
 	(*ListTracks)(nil),            // 0: braid.moq.v1.ListTracks
 	(*ListNamespaces)(nil),        // 1: braid.moq.v1.ListNamespaces
@@ -978,7 +1412,13 @@ var file_braid_moq_v1_directory_proto_goTypes = []any{
 	(*TrackTraffic)(nil),          // 9: braid.moq.v1.TrackTraffic
 	(*FlowSide)(nil),              // 10: braid.moq.v1.FlowSide
 	(*FlowLeg)(nil),               // 11: braid.moq.v1.FlowLeg
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
+	(*ListSessions)(nil),          // 12: braid.moq.v1.ListSessions
+	(*SessionPage)(nil),           // 13: braid.moq.v1.SessionPage
+	(*SessionInfo)(nil),           // 14: braid.moq.v1.SessionInfo
+	(*GetSession)(nil),            // 15: braid.moq.v1.GetSession
+	(*SessionDetail)(nil),         // 16: braid.moq.v1.SessionDetail
+	(*SessionRegistration)(nil),   // 17: braid.moq.v1.SessionRegistration
+	(*timestamppb.Timestamp)(nil), // 18: google.protobuf.Timestamp
 }
 var file_braid_moq_v1_directory_proto_depIdxs = []int32{
 	2,  // 0: braid.moq.v1.ListTracks.filter:type_name -> braid.moq.v1.DirectoryFilter
@@ -988,17 +1428,22 @@ var file_braid_moq_v1_directory_proto_depIdxs = []int32{
 	5,  // 4: braid.moq.v1.Directory.entries:type_name -> braid.moq.v1.DirectoryEntry
 	3,  // 5: braid.moq.v1.DirectoryEntry.key:type_name -> braid.moq.v1.DirectoryName
 	6,  // 6: braid.moq.v1.DirectoryEntry.relays:type_name -> braid.moq.v1.Advertiser
-	12, // 7: braid.moq.v1.Advertiser.published_at:type_name -> google.protobuf.Timestamp
+	18, // 7: braid.moq.v1.Advertiser.published_at:type_name -> google.protobuf.Timestamp
 	3,  // 8: braid.moq.v1.GetTrack.key:type_name -> braid.moq.v1.DirectoryName
 	10, // 9: braid.moq.v1.TrackFlow.upstream:type_name -> braid.moq.v1.FlowSide
 	10, // 10: braid.moq.v1.TrackFlow.downstream:type_name -> braid.moq.v1.FlowSide
 	9,  // 11: braid.moq.v1.TrackFlow.traffic:type_name -> braid.moq.v1.TrackTraffic
 	11, // 12: braid.moq.v1.FlowSide.legs:type_name -> braid.moq.v1.FlowLeg
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	14, // 13: braid.moq.v1.SessionPage.sessions:type_name -> braid.moq.v1.SessionInfo
+	14, // 14: braid.moq.v1.SessionDetail.session:type_name -> braid.moq.v1.SessionInfo
+	17, // 15: braid.moq.v1.SessionDetail.registrations:type_name -> braid.moq.v1.SessionRegistration
+	3,  // 16: braid.moq.v1.SessionRegistration.key:type_name -> braid.moq.v1.DirectoryName
+	11, // 17: braid.moq.v1.SessionRegistration.leg:type_name -> braid.moq.v1.FlowLeg
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_braid_moq_v1_directory_proto_init() }
@@ -1016,7 +1461,7 @@ func file_braid_moq_v1_directory_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_braid_moq_v1_directory_proto_rawDesc), len(file_braid_moq_v1_directory_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

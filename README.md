@@ -198,6 +198,10 @@ Token Type 0, value `braid.moq.peer`. It proves nothing. A relay serves
 the requests of a session that carries it from its own publishers only,
 so a client that sends it narrows only its own routing. An `Authorizer`
 that reads a session's `SetupTokens` finds it beside the application's.
+A second Type 0 token, `braid.moq.node:<name>#<incarnation>`, tells the
+accepting relay which node the dialler claims to be. Allow for both tokens
+in any checks on the number or order of setup tokens. This discloses the
+dialler's node ID to the relay it connects to; it grants no access.
 
 ## Inspection
 
@@ -211,10 +215,12 @@ peer's state under `peer <node>`: `syncing`, `synced`, `absent` or
 
 The read-only calls `braid.moq.v1.ListTracks` and `ListNamespaces` return
 a [Directory](proto/braid/moq/v1/directory.proto) from that process. An
-application can also allow `GetTrack` for one track's local registrations:
+application can allow the registration and session queries separately:
 
 ```go
-inspect.AllowQueries(moq.Label, &moqv1.ListTracks{}, &moqv1.ListNamespaces{}, &moqv1.GetTrack{})
+inspect.AllowQueries(moq.Label,
+    &moqv1.ListTracks{}, &moqv1.ListNamespaces{}, &moqv1.GetTrack{},
+    &moqv1.ListSessions{}, &moqv1.GetSession{})
 ```
 
 Each page lists distinct names known here, not a census of the cluster.
@@ -233,8 +239,10 @@ Pass the key of a track to `GetTrack`. The answer, `TrackFlow`, counts
 upstream and downstream registrations on this relay, not distinct users.
 Each side names at most eight, with process-local subscription ID, Forward
 flag and peer role. A peer this relay dialled is named by node and
-incarnation, not endpoint. An incoming peer is not identified. The
-answer may be empty even for a track the directory lists.
+incarnation in `relay_addr`, not by endpoint. An incoming peer may have
+a separate, unverified `reported_relay` on its sessions and legs. Older
+peers send just the role marker, so the name can be absent. The answer
+may be empty even for a track the directory lists.
 
 Where the relay has a local entry, `traffic` counts accepted live objects,
 payload bytes, downstream enqueues, drops and stream and slow-reader
@@ -243,6 +251,18 @@ resets. A datagram may drop after it is queued. Use differences in
 process, key and epoch. The last object's age is measured at the relay
 when at least one object has arrived. A leg counts receipts upstream
 (unless its alias is shared) or enqueues downstream, not delivery.
+
+`ListSessions` returns a `SessionPage` including idle connections.
+Use a session ID from that page or from a flow leg with `GetSession`
+on the same relay process. Its `SessionDetail` lists active registrations,
+including paused ones, with their track names and counters. No session
+field means that connection is unknown or has closed, not that it is idle.
+There is no client address, token or payload. These reads can associate
+tracks with one connection, so grant them with care.
+
+Both pages hold at most 16 rows and 48 KiB. While `more` is set, pass
+the last session ID (list) or last leg ID (detail) as `after`. Each
+page is a new read. A closed registration leaves no history here.
 
 ## How it is checked
 

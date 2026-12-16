@@ -276,7 +276,8 @@ of it:
   without end. moq marks each session a relay dials to another node's
   with an AUTHORIZATION TOKEN of Token Type 0, which is "negotiated
   out-of-band" (§8.9) and so needs no registration, and takes a session
-  that carries one for a peer relay's (`relay.Config.PeerRelay`).
+  that carries the exact `braid.moq.peer` marker for a peer relay's
+  (`relay.Config.PeerRelay`).
   moq-go serves a peer relay's `SUBSCRIBE`, `TRACK_STATUS` and `FETCH`
   from the relay's own publishers only, so a request goes one hop, from
   the subscriber's relay to the publisher's. A client that sends the token
@@ -335,8 +336,13 @@ fields and track name. No peer is asked and no session opened. The two
 sides count registrations, including paused ones and those past the
 eight-leg sample or the byte budget. The relay knows the discovery
 address of a peer it dialled. On an accepted session the peer marker
-indicates a role, not the identity of a node. Neither an advertisement
-nor the marker tells which peer subscribed.
+indicates a role, not the identity of a node. SETUP allows more than one
+token (§9.1.4). Beside the marker the dialler sends a Type 0 token,
+`braid.moq.node:` followed by its proc node ID. The accepting relay's
+`ReportedRelay` hook keeps one well-formed claim on a peer session,
+separate from the dialled address. An absent, duplicate or invalid
+claim leaves the name unknown. Neither discovery, routing nor
+authorization relies on this name.
 
 The lifetime of a set of traffic counters is one local track entry.
 They cover all legs, including ones no longer registered or outside the
@@ -344,6 +350,14 @@ sample. A new epoch separates a recreated entry. The relay measures both
 elapsed time and time since receipt; a reader need not share its clock.
 No object, property or history crosses proc. Counts are sampled
 independently, and an enqueue is not evidence of delivery.
+
+`ListSessions` and `GetSession` ask that same local registry, including
+connections without a track. A flow leg carries the ID of its session;
+it has meaning only on that instance. Each query reads the current
+registrations in one pass. Pages advance by session ID or subscription
+ID, not by an offset into a changing list. The totals include any rows
+past the 16-row or 48 KiB limit. Only active track registrations are
+counted: neither FETCH nor namespace requests are track registrations.
 
 ## What is left open
 

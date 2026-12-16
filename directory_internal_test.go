@@ -29,6 +29,28 @@ func TestDirectoryBounds(t *testing.T) {
 	}
 }
 
+// Guards I20.
+func TestSessionBounds(t *testing.T) {
+	addr := strings.Repeat("x", 16<<10) + "#2"
+	p := relay.SessionPage{Total: 100}
+	d := relay.SessionDetail{Session: relay.SessionInfo{ID: 1, RelayAddr: addr, PeerRelay: true, Upstream: 200}}
+	for i := range relay.SessionPageLimit {
+		p.Sessions = append(p.Sessions, relay.SessionInfo{ID: uint64(i + 1), PeerRelay: true, RelayAddr: addr})
+		d.Registrations = append(d.Registrations, relay.SessionRegistration{
+			Track: track.FullTrackName{Name: make([]byte, 4096)}, Upstream: true,
+			Leg: relay.FlowLeg{ID: uint64(i + 1), SessionID: 1, RelayAddr: addr, PeerRelay: true},
+		})
+	}
+	page := sessionPage(p)
+	if !page.More || proto.Size(page) > pageBytes || len(page.Sessions) != 2 || page.Sessions[0].Id != 1 || page.Total != 100 {
+		t.Fatalf("page %d bytes, %d of %d sessions", proto.Size(page), len(page.Sessions), page.Total)
+	}
+	detail := sessionDetail(d, true)
+	if !detail.More || proto.Size(detail) > pageBytes || len(detail.Registrations) != 1 || detail.Registrations[0].Leg.Id != 1 || detail.Session.Upstream != 200 {
+		t.Fatalf("detail %d bytes, %d of %d registrations", proto.Size(detail), len(detail.Registrations), detail.Session.Upstream)
+	}
+}
+
 // Guards I19.
 func TestTrackFlowBounds(t *testing.T) {
 	side := relay.FlowSide{Total: 42}

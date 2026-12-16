@@ -248,11 +248,12 @@ func TestStartRefuses(t *testing.T) {
 			return err
 		}
 		for name, cfg := range map[string]moq.Config{
-			"Discovery":   {Listener: nw.listen("d"), Relay: relay.Config{Discovery: discovery.NewMemoryStore()}},
-			"RelayAddr":   {Listener: nw.listen("r"), Relay: relay.Config{RelayAddr: "x"}},
-			"Dialer":      {Listener: nw.listen("x"), Relay: relay.Config{Dialer: nw.dialRelay}},
-			"empty peer":  {Listener: nw.listen("p"), Peers: []string{"b", ""}},
-			"no listener": {Endpoint: "a"},
+			"Discovery":     {Listener: nw.listen("d"), Relay: relay.Config{Discovery: discovery.NewMemoryStore()}},
+			"RelayAddr":     {Listener: nw.listen("r"), Relay: relay.Config{RelayAddr: "x"}},
+			"Dialer":        {Listener: nw.listen("x"), Relay: relay.Config{Dialer: nw.dialRelay}},
+			"ReportedRelay": {Listener: nw.listen("m"), Relay: relay.Config{ReportedRelay: func(*session.Session) string { return "other" }}},
+			"empty peer":    {Listener: nw.listen("p"), Peers: []string{"b", ""}},
+			"no listener":   {Endpoint: "a"},
 		} {
 			if _, err := moq.Start(n, cfg); err == nil {
 				t.Errorf("%s: Start succeeded", name)
@@ -751,8 +752,9 @@ func TestRelayHooksKept(t *testing.T) {
 		}
 		log.mu.Lock()
 		defer log.mu.Unlock()
-		if len(log.seen) != 1 || len(log.seen[0]) != 2 || log.seen[0][0].Type != app.TokenType ||
-			log.seen[0][1].Type != 0 || string(log.seen[0][1].Value) != "braid.moq.peer" {
+		if len(log.seen) != 1 || len(log.seen[0]) != 3 || log.seen[0][0].Type != app.TokenType ||
+			log.seen[0][1].Type != 0 || string(log.seen[0][1].Value) != "braid.moq.peer" ||
+			log.seen[0][2].Type != 0 || string(log.seen[0][2].Value) != "braid.moq.node:"+c.Node("b").ID().String() {
 			t.Fatalf("a's relay was sent SUBSCRIBEs with tokens %+v, want one, with b's and moq's", log.seen)
 		}
 	})

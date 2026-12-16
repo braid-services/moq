@@ -198,6 +198,14 @@ func (s *mesh) handle(m proc.Msg[proto.Message]) {
 		if m.IsCall() {
 			s.reply(m, s.directory(b.GetFilter(), true), nil)
 		}
+	case *moqv1.ListSessions:
+		if m.IsCall() {
+			s.reply(m, sessionPage(s.relay.ListSessions(b.GetAfter())), nil)
+		}
+	case *moqv1.GetSession:
+		if m.IsCall() {
+			s.reply(m, sessionDetail(s.relay.GetSession(b.GetId(), b.GetAfter())), nil)
+		}
 	case *moqv1.GetTrack:
 		if m.IsCall() {
 			f, err := s.getTrack(b.GetKey())
