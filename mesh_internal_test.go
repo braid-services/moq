@@ -3,9 +3,11 @@ package moq
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/floatdrop/moq-go/pkg/moqt/session"
+	"github.com/floatdrop/moq-go/pkg/moqt/session/memconn"
 	"github.com/floatdrop/moq-go/pkg/moqt/wire"
 	"github.com/floatdrop/moq-go/pkg/relay/discovery"
 
@@ -31,9 +33,57 @@ func TestDialGone(t *testing.T) {
 		}},
 	}
 	for _, addr := range []string{"c#1", "b#1", "b#2", "d#1"} {
-		if _, err := s.dial(t.Context(), addr); err == nil || dials != 0 {
-			t.Fatalf("%s: dialed %d times, %v", addr, dials, err)
+		if _, err := s.dial(t.Context(), addr); err == nil || dials != 0 || len(s.conns) != 0 {
+			t.Fatalf("%s: dialed %d times, %d connections left, %v", addr, dials, len(s.conns), err)
 		}
+	}
+}
+
+// A failed dial and a closed connection both leave the set hangUp visits.
+func TestDialCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		id := proc.NodeID{Name: "b", Incarnation: 1}
+		s := &mesh{
+			peers: map[string]*peer{"b": {relay: id, incarnation: 1, endpoint: "b1"}},
+			conns: map[*proc.NodeID]session.Conn{},
+		}
+		s.cfg.Dial = func(context.Context, proc.NodeID, string) (session.Conn, error) {
+			return nil, context.Canceled
+		}
+		if _, err := s.dial(t.Context(), "b#1"); err != context.Canceled || len(s.conns) != 0 {
+			t.Fatalf("failed dial: %v, %d connections left", err, len(s.conns))
+		}
+		a, b := memconn.Pair(0)
+		s.cfg.Dial = func(context.Context, proc.NodeID, string) (session.Conn, error) { return a, nil }
+		if _, err := s.dial(t.Context(), "b#1"); err != nil || len(s.conns) != 1 {
+			t.Fatalf("dial: %v, %d connections", err, len(s.conns))
+		}
+		if err := b.CloseWithError(0, "done"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(s.conns) != 0 {
+			t.Fatalf("closed connection still held: %v", s.conns)
+		}
+	})
+}
+
+// In one Update a withdrawal wins over an advertisement of the same key.
+func TestWithdrawalWins(t *testing.T) {
+	from := proc.PID{Node: "b", Incarnation: 1, ID: 1}
+	pr := &peer{via: from, courier: proc.PID{Node: "a", ID: 1}, endpoint: "b1", relay: proc.NodeID{Name: "b", Incarnation: 1}, ads: newAds()}
+	s := &mesh{st: newStore("a"), peers: map[string]*peer{"b": pr}}
+	tracks := []*moqv1.Track{trackProto(trackOf("b#1", "cam1", "video"))}
+	spaces := []*moqv1.Namespace{{Prefix: wire.Namespace("video")}}
+	update := &moqv1.Update{PublishedTracks: tracks, PublishedNamespaces: spaces}
+	s.updated(from, update)
+	if len(pr.ads.tracks) != 1 || len(pr.ads.spaces) != 1 {
+		t.Fatal("the peer's advertisements did not arrive")
+	}
+	update.UnpublishedTracks, update.UnpublishedNamespaces = tracks, spaces
+	s.updated(from, update)
+	if len(pr.ads.tracks) != 0 || len(pr.ads.spaces) != 0 {
+		t.Fatalf("withdrawn advertisements left: %+v", pr.ads)
 	}
 }
 

@@ -286,6 +286,47 @@ func TestMalformedStream(t *testing.T) {
 	})
 }
 
+// A feed cancelled before it starts must not touch the alias's routes,
+// even if its process starts after Subscribe has returned.
+func TestCancelledFeedLeavesRoutesAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := proctest.New(t, "a").Node("a")
+		relayEnd, sess := pair(t)
+		o := &own{sess: sess, demux: session.NewDemux(), grams: map[uint64]func(*message.ObjectDatagram){}}
+		r := &Relay{m: &mesh{n: n}, o: o}
+		gate := make(chan struct{})
+		defer DelaySpawns(gate)()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		if _, err := n.Spawn(func(p *proc.Process[proto.Message]) error {
+			_, err := r.Subscribe(ctx, p, Track{Name: "cam"})
+			result <- err
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		req, err := relayEnd.AcceptRequest(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := req.AcceptSubscribe(&message.SubscribeOK{TrackAlias: 1}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		cancel()
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatalf("Subscribe: %v", err)
+		}
+		o.route(1, func(*message.ObjectDatagram) {})
+		close(gate)
+		synctest.Wait()
+		if o.grams[1] == nil {
+			t.Error("the cancelled feed removed a later route")
+		}
+	})
+}
+
 // The process spawnFor spawns runs only once p monitors it and its
 // context is made, however soon it is scheduled.
 // Guards I15.
@@ -397,6 +438,9 @@ func TestTakeAfterStop(t *testing.T) {
 		f.drain(t.Context(), 1, nil)
 		if d := time.Since(start); d != 0 {
 			t.Errorf("drained a stream read in %v", d)
+		}
+		if !f.pending(2) {
+			t.Error("one stream counted as two")
 		}
 		f.stop()
 		sg, s = stream(1, "b")
