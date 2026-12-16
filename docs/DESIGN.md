@@ -338,6 +338,13 @@ address of a peer it dialled. On an accepted session the peer marker
 indicates a role, not the identity of a node. Neither an advertisement
 nor the marker tells which peer subscribed.
 
+The lifetime of a set of traffic counters is one local track entry.
+They cover all legs, including ones no longer registered or outside the
+sample. A new epoch separates a recreated entry. The relay measures both
+elapsed time and time since receipt; a reader need not share its clock.
+No object, property or history crosses proc. Counts are sampled
+independently, and an enqueue is not evidence of delivery.
+
 ## What is left open
 
 - An `Authorizer` that asks a process, OpenTelemetry metrics from

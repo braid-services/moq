@@ -70,10 +70,26 @@ message GetTrack {
   DirectoryName key = 1;
 }
 
-// Registrations at one relay, independent of discovery or object delivery.
+// Registrations and local activity, not confirmation of delivery.
 message TrackFlow {
   FlowSide upstream = 1;
   FlowSide downstream = 2;
+  // Absent without a local entry, or on relays predating traffic measurement.
+  TrackTraffic traffic = 3;
+}
+
+// Compare only samples from one process, track and epoch.
+message TrackTraffic {
+  uint64 epoch = 1;
+  int64 elapsed_millis = 2;
+  uint64 received = 3;
+  uint64 payload_bytes = 4;
+  // Age at the relay, meaningful only if received is nonzero.
+  int64 last_object_age_millis = 5;
+  uint64 queued = 6;
+  uint64 dropped = 7;
+  uint64 stream_resets = 8;
+  uint64 slow_resets = 9;
 }
 
 message FlowSide {
@@ -90,4 +106,10 @@ message FlowLeg {
   bool peer_relay = 3;
   // Node name and incarnation (a#2), only for a relay this node dialled.
   string relay_addr = 4;
+  // Accepted upstream, enqueued downstream.
+  uint64 objects = 5;
+  // The upstream alias is shared; no leg count is available.
+  bool shared = 6;
+  uint64 dropped = 7;
+  uint64 stream_resets = 8;
 }

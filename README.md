@@ -236,6 +236,14 @@ flag and peer role. A peer this relay dialled is named by node and
 incarnation, not endpoint. An incoming peer is not identified. The
 answer may be empty even for a track the directory lists.
 
+Where the relay has a local entry, `traffic` counts accepted live objects,
+payload bytes, downstream enqueues, drops and stream and slow-reader
+resets. A datagram may drop after it is queued. Use differences in
+`elapsed_millis` and the counters for rates, only within the same relay
+process, key and epoch. The last object's age is measured at the relay
+when at least one object has arrived. A leg counts receipts upstream
+(unless its alias is shared) or enqueues downstream, not delivery.
+
 ## How it is checked
 
 Each promise has a test, on a `proctest` cluster whose relays dial each

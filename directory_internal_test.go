@@ -35,10 +35,18 @@ func TestTrackFlowBounds(t *testing.T) {
 	for i := range relay.TrackFlowLimit {
 		side.Legs = append(side.Legs, relay.FlowLeg{
 			ID: uint64(i + 1), PeerRelay: true, RelayAddr: strings.Repeat("n", 16<<10) + "#2",
+			Objects: 4, Shared: true, Dropped: 2, StreamResets: 1,
 		})
 	}
-	f := &moqv1.TrackFlow{Upstream: flowSide(side), Downstream: flowSide(side)}
+	f := trackFlow(relay.TrackFlow{Upstream: side, Downstream: side, Traffic: &relay.TrackTraffic{
+		Dropped: 5, StreamResets: 3, SlowResets: 2,
+	}})
 	if proto.Size(f) > pageBytes || f.Upstream.Total != 42 || len(f.Upstream.Legs) != 1 || f.Upstream.Legs[0].Id != 1 {
 		t.Fatalf("flow %d bytes, %d of %d upstream", proto.Size(f), len(f.Upstream.Legs), f.Upstream.Total)
+	}
+	leg := f.Downstream.Legs[0]
+	if f.Traffic.Dropped != 5 || f.Traffic.StreamResets != 3 || f.Traffic.SlowResets != 2 ||
+		!leg.Shared || leg.Objects != 4 || leg.Dropped != 2 || leg.StreamResets != 1 {
+		t.Fatal("omitting registrations changed the counters")
 	}
 }

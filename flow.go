@@ -19,7 +19,19 @@ func (s *mesh) getTrack(key *moqv1.DirectoryName) (*moqv1.TrackFlow, error) {
 		return nil, fmt.Errorf("moq: get track: %w", err)
 	}
 	f := s.relay.TrackFlow(track.NewKey(key.Namespace, key.Name))
-	return &moqv1.TrackFlow{Upstream: flowSide(f.Upstream), Downstream: flowSide(f.Downstream)}, nil
+	return trackFlow(f), nil
+}
+
+func trackFlow(f relay.TrackFlow) *moqv1.TrackFlow {
+	out := &moqv1.TrackFlow{Upstream: flowSide(f.Upstream), Downstream: flowSide(f.Downstream)}
+	if t := f.Traffic; t != nil {
+		out.Traffic = &moqv1.TrackTraffic{
+			Epoch: t.Epoch, ElapsedMillis: t.Elapsed.Milliseconds(), LastObjectAgeMillis: t.LastObjectAgo.Milliseconds(),
+			Received: t.Received, PayloadBytes: t.PayloadBytes, Queued: t.Queued,
+			Dropped: t.Dropped, StreamResets: t.StreamResets, SlowResets: t.SlowResets,
+		}
+	}
+	return out
 }
 
 func flowSide(s relay.FlowSide) *moqv1.FlowSide {
@@ -27,10 +39,11 @@ func flowSide(s relay.FlowSide) *moqv1.FlowSide {
 	for _, leg := range s.Legs {
 		out.Legs = append(out.Legs, &moqv1.FlowLeg{
 			Id: leg.ID, Forward: leg.Forward, PeerRelay: leg.PeerRelay, RelayAddr: leg.RelayAddr,
+			Objects: leg.Objects, Shared: leg.Shared, Dropped: leg.Dropped, StreamResets: leg.StreamResets,
 		})
 	}
-	// Leave room for both sides and their field headers, even with 16 KiB node names.
-	for proto.Size(out) > pageBytes/2-8 {
+	// Reserve 128 bytes for the nine traffic counters and all message headers.
+	for proto.Size(out) > (pageBytes-128)/2 {
 		out.Legs = out.Legs[:len(out.Legs)-1]
 	}
 	return out

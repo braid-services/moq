@@ -419,9 +419,10 @@ of any copy or any later answer.
 
 A flow is for one binary key. Its totals include all registrations here,
 even paused ones. At most eight legs per side and 48 KiB in all come
-back. Only a dialled peer has a discovery address.
+back. Only a dialled peer has a discovery address. Traffic counts live
+activity at this relay for the lifetime of the local entry, not deliveries.
 
 - **Enforced by:** `mesh.getTrack` and `flowSide`
 - **Builds on:** moq-go's `Relay.TrackFlow`; I04 for discovery addresses
 - **Guards:** TestTrackFlow, TestTrackFlowBounds
-- **Broken on purpose:** `flowWrongNamespace` (the tuple is lost): TestTrackFlow. `flowUnbounded` (long addresses exceed the budget): TestTrackFlowBounds.
+- **Broken on purpose:** `flowWrongNamespace` (the tuple is lost): TestTrackFlow. `flowUnbounded` (long addresses exceed the budget): TestTrackFlowBounds. `flowLostBytes` (wrong payload count): TestTrackFlow. `flowSlowLost` (slow resets omitted): TestTrackFlowBounds.

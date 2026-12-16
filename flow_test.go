@@ -1,9 +1,11 @@
 package moq_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/floatdrop/moq-go/pkg/moqt/message"
 	"google.golang.org/protobuf/proto"
@@ -36,17 +38,34 @@ func TestTrackFlow(t *testing.T) {
 		}
 		pub := connect(t, rs["a"])
 		announce(t, pub, "room", "42")
-		publish(t, pub, "\xff\x00", "room", "42")
-		if f := read("b", key); f.Upstream.Total != 0 || f.Downstream.Total != 0 {
+		p := publish(t, pub, "\xff\x00", "room", "42")
+		if f := read("b", key); f.Upstream.Total != 0 || f.Downstream.Total != 0 || f.Traffic != nil {
 			t.Fatalf("advertisement taken for a subscription: %v", f)
 		}
-		sub := subscribe(t, connect(t, rs["b"]), "\xff\x00", []string{"room", "42"})
+		edge := connect(t, rs["b"])
+		sub := subscribe(t, edge, "\xff\x00", []string{"room", "42"})
 		a, b := read("a", key), read("b", key)
 		publisher, incoming := only(a.Upstream), only(a.Downstream)
 		dialled, subscriber := only(b.Upstream), only(b.Downstream)
 		if publisher.PeerRelay || subscriber.PeerRelay || !incoming.PeerRelay || incoming.RelayAddr != "" ||
 			!dialled.PeerRelay || dialled.RelayAddr != c.Node("a").ID().String() || !subscriber.Forward {
 			t.Fatalf("origin: %v; edge: %v", a, b)
+		}
+		got := reads(t, edge)
+		write(t, p, 1, "abc", "0123456")
+		if frames := <-got; !slices.Equal(frames, []string{"abc", "0123456"}) {
+			t.Fatalf("subscriber received %q", frames)
+		}
+		time.Sleep(123 * time.Millisecond)
+		for node, first := range map[string]*moqv1.TrackFlow{"a": a, "b": b} {
+			f := read(node, key)
+			v := f.Traffic
+			if v == nil || v.Epoch == 0 || v.Epoch != first.GetTraffic().GetEpoch() || first.Traffic.Received != 0 ||
+				v.ElapsedMillis-first.Traffic.ElapsedMillis != 123 || v.LastObjectAgeMillis != 123 ||
+				v.Received != 2 || v.PayloadBytes != 10 || v.Queued != 2 || v.Dropped != 0 ||
+				only(f.Upstream).Objects != 2 || only(f.Downstream).Objects != 2 {
+				t.Fatalf("%s: before %v, after %v", node, first, f)
+			}
 		}
 		for _, other := range []*moqv1.DirectoryName{
 			{Namespace: ns("room/42"), Name: key.Name},

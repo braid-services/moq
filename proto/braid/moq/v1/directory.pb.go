@@ -548,11 +548,13 @@ func (x *GetTrack) GetKey() *DirectoryName {
 	return nil
 }
 
-// Registrations at one relay, independent of discovery or object delivery.
+// Registrations and local activity, not confirmation of delivery.
 type TrackFlow struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Upstream      *FlowSide              `protobuf:"bytes,1,opt,name=upstream,proto3" json:"upstream,omitempty"`
-	Downstream    *FlowSide              `protobuf:"bytes,2,opt,name=downstream,proto3" json:"downstream,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Upstream   *FlowSide              `protobuf:"bytes,1,opt,name=upstream,proto3" json:"upstream,omitempty"`
+	Downstream *FlowSide              `protobuf:"bytes,2,opt,name=downstream,proto3" json:"downstream,omitempty"`
+	// Absent without a local entry, or on relays predating traffic measurement.
+	Traffic       *TrackTraffic `protobuf:"bytes,3,opt,name=traffic,proto3" json:"traffic,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -601,6 +603,123 @@ func (x *TrackFlow) GetDownstream() *FlowSide {
 	return nil
 }
 
+func (x *TrackFlow) GetTraffic() *TrackTraffic {
+	if x != nil {
+		return x.Traffic
+	}
+	return nil
+}
+
+// Compare only samples from one process, track and epoch.
+type TrackTraffic struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	ElapsedMillis int64                  `protobuf:"varint,2,opt,name=elapsed_millis,json=elapsedMillis,proto3" json:"elapsed_millis,omitempty"`
+	Received      uint64                 `protobuf:"varint,3,opt,name=received,proto3" json:"received,omitempty"`
+	PayloadBytes  uint64                 `protobuf:"varint,4,opt,name=payload_bytes,json=payloadBytes,proto3" json:"payload_bytes,omitempty"`
+	// Age at the relay, meaningful only if received is nonzero.
+	LastObjectAgeMillis int64  `protobuf:"varint,5,opt,name=last_object_age_millis,json=lastObjectAgeMillis,proto3" json:"last_object_age_millis,omitempty"`
+	Queued              uint64 `protobuf:"varint,6,opt,name=queued,proto3" json:"queued,omitempty"`
+	Dropped             uint64 `protobuf:"varint,7,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	StreamResets        uint64 `protobuf:"varint,8,opt,name=stream_resets,json=streamResets,proto3" json:"stream_resets,omitempty"`
+	SlowResets          uint64 `protobuf:"varint,9,opt,name=slow_resets,json=slowResets,proto3" json:"slow_resets,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *TrackTraffic) Reset() {
+	*x = TrackTraffic{}
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TrackTraffic) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TrackTraffic) ProtoMessage() {}
+
+func (x *TrackTraffic) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TrackTraffic.ProtoReflect.Descriptor instead.
+func (*TrackTraffic) Descriptor() ([]byte, []int) {
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *TrackTraffic) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetElapsedMillis() int64 {
+	if x != nil {
+		return x.ElapsedMillis
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetReceived() uint64 {
+	if x != nil {
+		return x.Received
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetPayloadBytes() uint64 {
+	if x != nil {
+		return x.PayloadBytes
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetLastObjectAgeMillis() int64 {
+	if x != nil {
+		return x.LastObjectAgeMillis
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetQueued() uint64 {
+	if x != nil {
+		return x.Queued
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetDropped() uint64 {
+	if x != nil {
+		return x.Dropped
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetStreamResets() uint64 {
+	if x != nil {
+		return x.StreamResets
+	}
+	return 0
+}
+
+func (x *TrackTraffic) GetSlowResets() uint64 {
+	if x != nil {
+		return x.SlowResets
+	}
+	return 0
+}
+
 type FlowSide struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Includes any omitted registrations.
@@ -613,7 +732,7 @@ type FlowSide struct {
 
 func (x *FlowSide) Reset() {
 	*x = FlowSide{}
-	mi := &file_braid_moq_v1_directory_proto_msgTypes[9]
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -625,7 +744,7 @@ func (x *FlowSide) String() string {
 func (*FlowSide) ProtoMessage() {}
 
 func (x *FlowSide) ProtoReflect() protoreflect.Message {
-	mi := &file_braid_moq_v1_directory_proto_msgTypes[9]
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -638,7 +757,7 @@ func (x *FlowSide) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FlowSide.ProtoReflect.Descriptor instead.
 func (*FlowSide) Descriptor() ([]byte, []int) {
-	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{9}
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FlowSide) GetTotal() uint64 {
@@ -662,14 +781,20 @@ type FlowLeg struct {
 	Forward   bool   `protobuf:"varint,2,opt,name=forward,proto3" json:"forward,omitempty"`
 	PeerRelay bool   `protobuf:"varint,3,opt,name=peer_relay,json=peerRelay,proto3" json:"peer_relay,omitempty"`
 	// Node name and incarnation (a#2), only for a relay this node dialled.
-	RelayAddr     string `protobuf:"bytes,4,opt,name=relay_addr,json=relayAddr,proto3" json:"relay_addr,omitempty"`
+	RelayAddr string `protobuf:"bytes,4,opt,name=relay_addr,json=relayAddr,proto3" json:"relay_addr,omitempty"`
+	// Accepted upstream, enqueued downstream.
+	Objects uint64 `protobuf:"varint,5,opt,name=objects,proto3" json:"objects,omitempty"`
+	// The upstream alias is shared; no leg count is available.
+	Shared        bool   `protobuf:"varint,6,opt,name=shared,proto3" json:"shared,omitempty"`
+	Dropped       uint64 `protobuf:"varint,7,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	StreamResets  uint64 `protobuf:"varint,8,opt,name=stream_resets,json=streamResets,proto3" json:"stream_resets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FlowLeg) Reset() {
 	*x = FlowLeg{}
-	mi := &file_braid_moq_v1_directory_proto_msgTypes[10]
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -681,7 +806,7 @@ func (x *FlowLeg) String() string {
 func (*FlowLeg) ProtoMessage() {}
 
 func (x *FlowLeg) ProtoReflect() protoreflect.Message {
-	mi := &file_braid_moq_v1_directory_proto_msgTypes[10]
+	mi := &file_braid_moq_v1_directory_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -694,7 +819,7 @@ func (x *FlowLeg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FlowLeg.ProtoReflect.Descriptor instead.
 func (*FlowLeg) Descriptor() ([]byte, []int) {
-	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{10}
+	return file_braid_moq_v1_directory_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *FlowLeg) GetId() uint64 {
@@ -723,6 +848,34 @@ func (x *FlowLeg) GetRelayAddr() string {
 		return x.RelayAddr
 	}
 	return ""
+}
+
+func (x *FlowLeg) GetObjects() uint64 {
+	if x != nil {
+		return x.Objects
+	}
+	return 0
+}
+
+func (x *FlowLeg) GetShared() bool {
+	if x != nil {
+		return x.Shared
+	}
+	return false
+}
+
+func (x *FlowLeg) GetDropped() uint64 {
+	if x != nil {
+		return x.Dropped
+	}
+	return 0
+}
+
+func (x *FlowLeg) GetStreamResets() uint64 {
+	if x != nil {
+		return x.StreamResets
+	}
+	return 0
 }
 
 var File_braid_moq_v1_directory_proto protoreflect.FileDescriptor
@@ -766,22 +919,38 @@ const file_braid_moq_v1_directory_proto_rawDesc = "" +
 	"\n" +
 	"local_only\x18\x04 \x01(\bR\tlocalOnly\"9\n" +
 	"\bGetTrack\x12-\n" +
-	"\x03key\x18\x01 \x01(\v2\x1b.braid.moq.v1.DirectoryNameR\x03key\"w\n" +
+	"\x03key\x18\x01 \x01(\v2\x1b.braid.moq.v1.DirectoryNameR\x03key\"\xad\x01\n" +
 	"\tTrackFlow\x122\n" +
 	"\bupstream\x18\x01 \x01(\v2\x16.braid.moq.v1.FlowSideR\bupstream\x126\n" +
 	"\n" +
 	"downstream\x18\x02 \x01(\v2\x16.braid.moq.v1.FlowSideR\n" +
-	"downstream\"K\n" +
+	"downstream\x124\n" +
+	"\atraffic\x18\x03 \x01(\v2\x1a.braid.moq.v1.TrackTrafficR\atraffic\"\xb9\x02\n" +
+	"\fTrackTraffic\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12%\n" +
+	"\x0eelapsed_millis\x18\x02 \x01(\x03R\relapsedMillis\x12\x1a\n" +
+	"\breceived\x18\x03 \x01(\x04R\breceived\x12#\n" +
+	"\rpayload_bytes\x18\x04 \x01(\x04R\fpayloadBytes\x123\n" +
+	"\x16last_object_age_millis\x18\x05 \x01(\x03R\x13lastObjectAgeMillis\x12\x16\n" +
+	"\x06queued\x18\x06 \x01(\x04R\x06queued\x12\x18\n" +
+	"\adropped\x18\a \x01(\x04R\adropped\x12#\n" +
+	"\rstream_resets\x18\b \x01(\x04R\fstreamResets\x12\x1f\n" +
+	"\vslow_resets\x18\t \x01(\x04R\n" +
+	"slowResets\"K\n" +
 	"\bFlowSide\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x04R\x05total\x12)\n" +
-	"\x04legs\x18\x02 \x03(\v2\x15.braid.moq.v1.FlowLegR\x04legs\"q\n" +
+	"\x04legs\x18\x02 \x03(\v2\x15.braid.moq.v1.FlowLegR\x04legs\"\xe2\x01\n" +
 	"\aFlowLeg\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x18\n" +
 	"\aforward\x18\x02 \x01(\bR\aforward\x12\x1d\n" +
 	"\n" +
 	"peer_relay\x18\x03 \x01(\bR\tpeerRelay\x12\x1d\n" +
 	"\n" +
-	"relay_addr\x18\x04 \x01(\tR\trelayAddrB-Z+braid.services/moq/proto/braid/moq/v1;moqv1b\x06proto3"
+	"relay_addr\x18\x04 \x01(\tR\trelayAddr\x12\x18\n" +
+	"\aobjects\x18\x05 \x01(\x04R\aobjects\x12\x16\n" +
+	"\x06shared\x18\x06 \x01(\bR\x06shared\x12\x18\n" +
+	"\adropped\x18\a \x01(\x04R\adropped\x12#\n" +
+	"\rstream_resets\x18\b \x01(\x04R\fstreamResetsB-Z+braid.services/moq/proto/braid/moq/v1;moqv1b\x06proto3"
 
 var (
 	file_braid_moq_v1_directory_proto_rawDescOnce sync.Once
@@ -795,7 +964,7 @@ func file_braid_moq_v1_directory_proto_rawDescGZIP() []byte {
 	return file_braid_moq_v1_directory_proto_rawDescData
 }
 
-var file_braid_moq_v1_directory_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_braid_moq_v1_directory_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_braid_moq_v1_directory_proto_goTypes = []any{
 	(*ListTracks)(nil),            // 0: braid.moq.v1.ListTracks
 	(*ListNamespaces)(nil),        // 1: braid.moq.v1.ListNamespaces
@@ -806,9 +975,10 @@ var file_braid_moq_v1_directory_proto_goTypes = []any{
 	(*Advertiser)(nil),            // 6: braid.moq.v1.Advertiser
 	(*GetTrack)(nil),              // 7: braid.moq.v1.GetTrack
 	(*TrackFlow)(nil),             // 8: braid.moq.v1.TrackFlow
-	(*FlowSide)(nil),              // 9: braid.moq.v1.FlowSide
-	(*FlowLeg)(nil),               // 10: braid.moq.v1.FlowLeg
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
+	(*TrackTraffic)(nil),          // 9: braid.moq.v1.TrackTraffic
+	(*FlowSide)(nil),              // 10: braid.moq.v1.FlowSide
+	(*FlowLeg)(nil),               // 11: braid.moq.v1.FlowLeg
+	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
 }
 var file_braid_moq_v1_directory_proto_depIdxs = []int32{
 	2,  // 0: braid.moq.v1.ListTracks.filter:type_name -> braid.moq.v1.DirectoryFilter
@@ -818,16 +988,17 @@ var file_braid_moq_v1_directory_proto_depIdxs = []int32{
 	5,  // 4: braid.moq.v1.Directory.entries:type_name -> braid.moq.v1.DirectoryEntry
 	3,  // 5: braid.moq.v1.DirectoryEntry.key:type_name -> braid.moq.v1.DirectoryName
 	6,  // 6: braid.moq.v1.DirectoryEntry.relays:type_name -> braid.moq.v1.Advertiser
-	11, // 7: braid.moq.v1.Advertiser.published_at:type_name -> google.protobuf.Timestamp
+	12, // 7: braid.moq.v1.Advertiser.published_at:type_name -> google.protobuf.Timestamp
 	3,  // 8: braid.moq.v1.GetTrack.key:type_name -> braid.moq.v1.DirectoryName
-	9,  // 9: braid.moq.v1.TrackFlow.upstream:type_name -> braid.moq.v1.FlowSide
-	9,  // 10: braid.moq.v1.TrackFlow.downstream:type_name -> braid.moq.v1.FlowSide
-	10, // 11: braid.moq.v1.FlowSide.legs:type_name -> braid.moq.v1.FlowLeg
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	10, // 9: braid.moq.v1.TrackFlow.upstream:type_name -> braid.moq.v1.FlowSide
+	10, // 10: braid.moq.v1.TrackFlow.downstream:type_name -> braid.moq.v1.FlowSide
+	9,  // 11: braid.moq.v1.TrackFlow.traffic:type_name -> braid.moq.v1.TrackTraffic
+	11, // 12: braid.moq.v1.FlowSide.legs:type_name -> braid.moq.v1.FlowLeg
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_braid_moq_v1_directory_proto_init() }
@@ -845,7 +1016,7 @@ func file_braid_moq_v1_directory_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_braid_moq_v1_directory_proto_rawDesc), len(file_braid_moq_v1_directory_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

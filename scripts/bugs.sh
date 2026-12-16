@@ -420,7 +420,9 @@ bug directoryPastCursor - directory.go 's/p\.compare\(cursor, key\) >= 0/p.compa
 
 # I19
 bug flowWrongNamespace - flow.go 's/track\.NewKey\(key\.Namespace, key\.Name\)/track.NewKey(nil, key.Name)/'
-bug flowUnbounded - flow.go 's/proto\.Size\(out\) > pageBytes\/2-8/proto.Size(out) > pageBytes*8/'
+bug flowUnbounded - flow.go 's/proto\.Size\(out\) > \(pageBytes-128\)\/2/proto.Size(out) > pageBytes*8/'
+bug flowLostBytes - flow.go 's/PayloadBytes: t\.PayloadBytes/PayloadBytes: t.Received/'
+bug flowSlowLost - flow.go 's/SlowResets: t\.SlowResets/SlowResets: 0/'
 
 # I12
 # The sessions a relay dials to another node's are not marked: two relays
