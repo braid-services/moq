@@ -44,6 +44,7 @@ is one run's.
 - [I15](#i15-a-subscription-ends-with-its-process-cancel-or-the-relay-and-leaves-nothing): A subscription ends with its process, Cancel or the relay, and leaves nothing
 - [I16](#i16-a-watch-hears-each-namespace-under-its-prefix-and-its-end): A watch hears each namespace under its prefix, and its end
 - [I17](#i17-a-request-that-cannot-work-is-refused-before-it-is-sent): A request that cannot work is refused before it is sent
+- [I18](#i18-a-directory-page-belongs-to-its-caller): A directory page belongs to its caller
 
 ## I01 Every node's copy is the union of what the relays it reaches advertise
 
@@ -400,3 +401,15 @@ announcements.
 - **Builds on:** proc's I14 (a wrong type is a dead letter, never a panic)
 - **Guards:** TestNamesRefused, TestSubscribeRefuses
 - **Broken on purpose:** `fieldsUnchecked` (a namespace of too many fields goes to the relay): TestNamesRefused. `emptyFieldsUnchecked` (a namespace with an empty field goes to the relay): TestNamesRefused. `lengthUnchecked` (a name too long goes to the relay): TestNamesRefused. `otherNodeServed` (a process of another node is served): TestSubscribeRefuses. `typeUnchecked` (a process whose mailbox refuses objects subscribes): TestSubscribeRefuses. `watchTypeUnchecked` (a process whose mailbox refuses what a watch sends watches): TestSubscribeRefuses.
+
+## I18 A directory page belongs to its caller
+
+A directory page holds distinct binary names in order with the relays
+that advertise them here, from the node and its completed peer copies.
+It holds at most 32 names and 48 KiB. Editing the answer changes nothing
+of any copy or any later answer.
+
+- **Enforced by:** `mesh.directory`, `page.add` and `page.finish`
+- **Builds on:** I01; the process alone changes peer advertisements
+- **Guards:** TestDirectory, TestDirectoryPages
+- **Broken on purpose:** `directoryShared` (a reply shares names with the store): TestDirectory. `directoryPastCursor` (pages repeat the cursor): TestDirectoryPages.

@@ -209,6 +209,26 @@ return, holds the relay's `endpoint`, its open `sessions` and
 peer's state under `peer <node>`: `syncing`, `synced`, `absent` or
 `unreachable`.
 
+The read-only calls `braid.moq.v1.ListTracks` and `ListNamespaces` return
+a [Directory](proto/braid/moq/v1/directory.proto) from that process. An
+application can let the Inspector ask either or both:
+
+```go
+inspect.AllowQueries(moq.Label, &moqv1.ListTracks{}, &moqv1.ListNamespaces{})
+```
+
+Each page lists distinct names known here, not a census of the cluster.
+It groups advertisers by node and incarnation. A namespace announcement
+is independent of any tracks. Neither proves delivery. The names can
+identify publishers, so allow these reads only where appropriate.
+
+Filter by whole leading namespace fields or a literal substring of a
+single field or name. Use the last entry's key as `after` or the first
+as `before`; each page reads afresh. A page holds at most 32 names and
+48 KiB. It names up to eight relays for each and up to eight unsynced
+peers. Compare the lengths with `relay_count` and `peers - synced`
+for omitted names.
+
 ## How it is checked
 
 Each promise has a test, on a `proctest` cluster whose relays dial each

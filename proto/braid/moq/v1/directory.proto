@@ -1,0 +1,66 @@
+// The relay's discovery directory, as read through inspect.Query.
+syntax = "proto3";
+
+package braid.moq.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "braid.services/moq/proto/braid/moq/v1;moqv1";
+
+// Both calls answer with a Directory. Each page is a fresh read of one relay.
+message ListTracks {
+  DirectoryFilter filter = 1;
+}
+
+// Only namespace announcements, not namespaces inferred from track names.
+message ListNamespaces {
+  DirectoryFilter filter = 1;
+}
+
+message DirectoryFilter {
+  // Whole leading namespace fields, compared as bytes.
+  repeated bytes prefix = 1;
+  // Literal substring of one namespace field or the track name.
+  string search = 2;
+  // At most 32 names, and fewer for a large page. Zero asks for 32.
+  uint32 limit = 3;
+  // Exclusive. Use the last name for the next page, the first for the previous.
+  oneof cursor {
+    DirectoryName after = 4;
+    DirectoryName before = 5;
+  }
+}
+
+// Order is lexicographic by namespace field, then by name, all as bytes.
+message DirectoryName {
+  repeated bytes namespace = 1;
+  // Empty for ListNamespaces.
+  bytes name = 2;
+}
+
+message Directory {
+  repeated DirectoryEntry entries = 1;
+  bool previous = 2;
+  bool next = 3;
+  // Matching advertisements, including those outside the page. Not unique names.
+  uint64 advertisements = 4;
+  uint32 peers = 5;
+  uint32 synced = 6;
+  // Up to eight of the peers not synced, in name order.
+  repeated string missing = 7;
+}
+
+message DirectoryEntry {
+  DirectoryName key = 1;
+  // Up to eight relays, in node name order. Count includes any omitted.
+  repeated Advertiser relays = 2;
+  uint32 relay_count = 3;
+}
+
+message Advertiser {
+  string node = 1;
+  uint64 incarnation = 2;
+  google.protobuf.Timestamp published_at = 3;
+  // The queried node has no endpoint to advertise to other relays.
+  bool local_only = 4;
+}

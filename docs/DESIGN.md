@@ -317,6 +317,19 @@ the tracks and namespaces this node advertises, and its peers: their
 count, the count in each state under `peers <state>`, and each one's state
 under `peer <node>`: `syncing`, `synced`, `absent` or `unreachable`.
 
+The calls `ListTracks` and `ListNamespaces` read the local store and each
+peer's last completed Sync with its Updates, never a Sync in progress.
+No other process is asked. Only the local part of the scan holds the
+store lock. A page retains at most 32 distinct names on one side of the
+cursor, ordered by byte fields, then name, with up to eight sources each.
+Paging back selects in reverse and returns the same order as paging
+forward. Each call sees a new copy. No cursor holds state on the node.
+
+The advertisement count counts each matching relay and name, even
+off-page. A local entry need not have travelled to any peer. With no
+endpoint the directory marks the node's entries local only. It reports
+neither sessions per track nor objects, and omits track properties.
+
 ## What is left open
 
 - An `Authorizer` that asks a process, OpenTelemetry metrics from

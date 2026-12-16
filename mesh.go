@@ -190,6 +190,14 @@ func (s *mesh) handle(m proc.Msg[proto.Message]) {
 		return
 	}
 	switch b := m.Body.(type) {
+	case *moqv1.ListTracks:
+		if m.IsCall() {
+			s.reply(m, s.directory(b.GetFilter(), false), nil)
+		}
+	case *moqv1.ListNamespaces:
+		if m.IsCall() {
+			s.reply(m, s.directory(b.GetFilter(), true), nil)
+		}
 	case *moqv1.Flush:
 		s.flush()
 	case *moqv1.Hello:

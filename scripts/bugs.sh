@@ -414,6 +414,10 @@ bug inspectNoPeers - $mesh 's/\t\tinfo\["peer "\+node\] = pr\.state\.String\(\)\
 # The relay's sessions and subscriptions are not counted.
 bug uncounted - $moq 's/\trc\.Metrics = m\.counts\.wrap\(rc\.Metrics\)\n//'
 
+# I18
+bug directoryShared - directory.go 's/return proto\.CloneOf\(out\)/return out/'
+bug directoryPastCursor - directory.go 's/p\.compare\(cursor, key\) >= 0/p.compare(cursor, key) > 0/'
+
 # I12
 # The sessions a relay dials to another node's are not marked: two relays
 # that both advertise a namespace ask each other for its tracks without end.
