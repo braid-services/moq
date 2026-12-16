@@ -45,6 +45,7 @@ is one run's.
 - [I16](#i16-a-watch-hears-each-namespace-under-its-prefix-and-its-end): A watch hears each namespace under its prefix, and its end
 - [I17](#i17-a-request-that-cannot-work-is-refused-before-it-is-sent): A request that cannot work is refused before it is sent
 - [I18](#i18-a-directory-page-belongs-to-its-caller): A directory page belongs to its caller
+- [I19](#i19-track-flow-names-only-registrations-at-the-queried-relay): Track flow names only registrations at the queried relay
 
 ## I01 Every node's copy is the union of what the relays it reaches advertise
 
@@ -413,3 +414,14 @@ of any copy or any later answer.
 - **Builds on:** I01; the process alone changes peer advertisements
 - **Guards:** TestDirectory, TestDirectoryPages
 - **Broken on purpose:** `directoryShared` (a reply shares names with the store): TestDirectory. `directoryPastCursor` (pages repeat the cursor): TestDirectoryPages.
+
+## I19 Track flow names only registrations at the queried relay
+
+A flow is for one binary key. Its totals include all registrations here,
+even paused ones. At most eight legs per side and 48 KiB in all come
+back. Only a dialled peer has a discovery address.
+
+- **Enforced by:** `mesh.getTrack` and `flowSide`
+- **Builds on:** moq-go's `Relay.TrackFlow`; I04 for discovery addresses
+- **Guards:** TestTrackFlow, TestTrackFlowBounds
+- **Broken on purpose:** `flowWrongNamespace` (the tuple is lost): TestTrackFlow. `flowUnbounded` (long addresses exceed the budget): TestTrackFlowBounds.

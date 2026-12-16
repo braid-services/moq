@@ -330,6 +330,14 @@ off-page. A local entry need not have travelled to any peer. With no
 endpoint the directory marks the node's entries local only. It reports
 neither sessions per track nor objects, and omits track properties.
 
+`GetTrack` reads moq-go's `Relay.TrackFlow` for the precise namespace
+fields and track name. No peer is asked and no session opened. The two
+sides count registrations, including paused ones and those past the
+eight-leg sample or the byte budget. The relay knows the discovery
+address of a peer it dialled. On an accepted session the peer marker
+indicates a role, not the identity of a node. Neither an advertisement
+nor the marker tells which peer subscribed.
+
 ## What is left open
 
 - An `Authorizer` that asks a process, OpenTelemetry metrics from

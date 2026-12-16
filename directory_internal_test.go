@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/floatdrop/moq-go/pkg/moqt/track"
+	"github.com/floatdrop/moq-go/pkg/relay"
 	"google.golang.org/protobuf/proto"
 
 	moqv1 "braid.services/moq/proto/braid/moq/v1"
@@ -25,5 +26,19 @@ func TestDirectoryBounds(t *testing.T) {
 	entry := d.Entries[0]
 	if proto.Size(d) > pageBytes || entry.RelayCount != 11 || len(entry.Relays) != 1 || !strings.HasPrefix(entry.Relays[0].Node, "00") || len(d.Missing) != 1 {
 		t.Fatalf("page %d bytes, %d of %d sources, %d missing", proto.Size(d), len(entry.Relays), entry.RelayCount, len(d.Missing))
+	}
+}
+
+// Guards I19.
+func TestTrackFlowBounds(t *testing.T) {
+	side := relay.FlowSide{Total: 42}
+	for i := range relay.TrackFlowLimit {
+		side.Legs = append(side.Legs, relay.FlowLeg{
+			ID: uint64(i + 1), PeerRelay: true, RelayAddr: strings.Repeat("n", 16<<10) + "#2",
+		})
+	}
+	f := &moqv1.TrackFlow{Upstream: flowSide(side), Downstream: flowSide(side)}
+	if proto.Size(f) > pageBytes || f.Upstream.Total != 42 || len(f.Upstream.Legs) != 1 || f.Upstream.Legs[0].Id != 1 {
+		t.Fatalf("flow %d bytes, %d of %d upstream", proto.Size(f), len(f.Upstream.Legs), f.Upstream.Total)
 	}
 }

@@ -418,6 +418,10 @@ bug uncounted - $moq 's/\trc\.Metrics = m\.counts\.wrap\(rc\.Metrics\)\n//'
 bug directoryShared - directory.go 's/return proto\.CloneOf\(out\)/return out/'
 bug directoryPastCursor - directory.go 's/p\.compare\(cursor, key\) >= 0/p.compare(cursor, key) > 0/'
 
+# I19
+bug flowWrongNamespace - flow.go 's/track\.NewKey\(key\.Namespace, key\.Name\)/track.NewKey(nil, key.Name)/'
+bug flowUnbounded - flow.go 's/proto\.Size\(out\) > pageBytes\/2-8/proto.Size(out) > pageBytes*8/'
+
 # I12
 # The sessions a relay dials to another node's are not marked: two relays
 # that both advertise a namespace ask each other for its tracks without end.

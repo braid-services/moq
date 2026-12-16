@@ -1,4 +1,4 @@
-// The relay's discovery directory, as read through inspect.Query.
+// A relay's directory and track registrations, as read through inspect.Query.
 syntax = "proto3";
 
 package braid.moq.v1;
@@ -63,4 +63,31 @@ message Advertiser {
   google.protobuf.Timestamp published_at = 3;
   // The queried node has no endpoint to advertise to other relays.
   bool local_only = 4;
+}
+
+// GetTrack answers with the local TrackFlow for an exact track name.
+message GetTrack {
+  DirectoryName key = 1;
+}
+
+// Registrations at one relay, independent of discovery or object delivery.
+message TrackFlow {
+  FlowSide upstream = 1;
+  FlowSide downstream = 2;
+}
+
+message FlowSide {
+  // Includes any omitted registrations.
+  uint64 total = 1;
+  // At most eight, in registration order.
+  repeated FlowLeg legs = 2;
+}
+
+message FlowLeg {
+  // Subscription ID local to this process, not a wire request ID.
+  uint64 id = 1;
+  bool forward = 2;
+  bool peer_relay = 3;
+  // Node name and incarnation (a#2), only for a relay this node dialled.
+  string relay_addr = 4;
 }

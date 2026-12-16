@@ -211,10 +211,10 @@ peer's state under `peer <node>`: `syncing`, `synced`, `absent` or
 
 The read-only calls `braid.moq.v1.ListTracks` and `ListNamespaces` return
 a [Directory](proto/braid/moq/v1/directory.proto) from that process. An
-application can let the Inspector ask either or both:
+application can also allow `GetTrack` for one track's local registrations:
 
 ```go
-inspect.AllowQueries(moq.Label, &moqv1.ListTracks{}, &moqv1.ListNamespaces{})
+inspect.AllowQueries(moq.Label, &moqv1.ListTracks{}, &moqv1.ListNamespaces{}, &moqv1.GetTrack{})
 ```
 
 Each page lists distinct names known here, not a census of the cluster.
@@ -228,6 +228,13 @@ as `before`; each page reads afresh. A page holds at most 32 names and
 48 KiB. It names up to eight relays for each and up to eight unsynced
 peers. Compare the lengths with `relay_count` and `peers - synced`
 for omitted names.
+
+Pass the key of a track to `GetTrack`. The answer, `TrackFlow`, counts
+upstream and downstream registrations on this relay, not distinct users.
+Each side names at most eight, with process-local subscription ID, Forward
+flag and peer role. A peer this relay dialled is named by node and
+incarnation, not endpoint. An incoming peer is not identified. The
+answer may be empty even for a track the directory lists.
 
 ## How it is checked
 

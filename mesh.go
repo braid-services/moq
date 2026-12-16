@@ -198,6 +198,11 @@ func (s *mesh) handle(m proc.Msg[proto.Message]) {
 		if m.IsCall() {
 			s.reply(m, s.directory(b.GetFilter(), true), nil)
 		}
+	case *moqv1.GetTrack:
+		if m.IsCall() {
+			f, err := s.getTrack(b.GetKey())
+			s.reply(m, f, err)
+		}
 	case *moqv1.Flush:
 		s.flush()
 	case *moqv1.Hello:
