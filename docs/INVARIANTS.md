@@ -412,7 +412,7 @@ of any copy or any later answer.
 
 - **Enforced by:** `mesh.directory`, `page.add` and `page.finish`
 - **Builds on:** I01; the process alone changes peer advertisements
-- **Guards:** TestDirectory, TestDirectoryPages
+- **Guards:** TestDirectory, TestDirectoryBounds, TestDirectoryExactFit, TestDirectoryPages
 - **Broken on purpose:** `directoryShared` (a reply shares names with the store): TestDirectory. `directoryPastCursor` (pages repeat the cursor): TestDirectoryPages.
 
 ## I19 Track flow names only registrations at the queried relay
@@ -424,7 +424,7 @@ activity at this relay for the lifetime of the local entry, not deliveries.
 
 - **Enforced by:** `mesh.getTrack` and `flowSide`
 - **Builds on:** moq-go's `Relay.TrackFlow`; I04 for discovery addresses
-- **Guards:** TestTrackFlow, TestTrackFlowBounds
+- **Guards:** TestTrackFlow, TestTrackFlowBounds, TestTrackFlowExactFit
 - **Broken on purpose:** `flowWrongNamespace` (the tuple is lost): TestTrackFlow. `flowUnbounded` (long addresses exceed the budget): TestTrackFlowBounds. `flowLostBytes` (wrong payload count): TestTrackFlow. `flowSlowLost` (slow resets omitted): TestTrackFlowBounds.
 
 ## I20 Session inspection is local and counts active registrations only
@@ -436,5 +436,5 @@ peer can report a name and incarnation, never a discovery address.
 
 - **Enforced by:** `sessionPage`, `sessionDetail`, `flowLeg`, `reportedRelay`
 - **Builds on:** moq-go's `Relay.ListSessions` and `Relay.GetSession`
-- **Guards:** TestSessions, TestSessionBounds, TestReportedRelay
+- **Guards:** TestSessions, TestSessionBounds, TestSessionExactFit, TestReportedRelay
 - **Broken on purpose:** `sessionLost` (leg loses its connection): TestSessions. `sessionCursor` (cursor ignored): TestSessions. `sessionUnbounded` (oversized reply): TestSessionBounds. `peerUnnamed` (name omitted): TestTrackFlow. `peerDuplicate` (conflicting claims): TestReportedRelay. `peerTrusted` (claim used as address): TestReportedRelay.

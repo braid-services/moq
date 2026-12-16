@@ -128,11 +128,13 @@ func (p *page) finish() *moqv1.Directory {
 		out.Missing = out.Missing[:len(out.Missing)-1]
 	}
 	for _, entry := range out.Entries {
-		for len(entry.Relays) > 1 && proto.Size(entry) > 28<<10 {
+		for len(entry.Relays) > 1 && //nomutant:conditionals-boundary a 4 KiB key and one 16 KiB node fit
+			proto.Size(entry) > 28<<10 {
 			entry.Relays = entry.Relays[:len(entry.Relays)-1]
 		}
 	}
-	for len(out.Entries) > 1 && proto.Size(out) > pageBytes {
+	for len(out.Entries) > 1 && //nomutant:conditionals-boundary 18 KiB of peers and one 28 KiB entry fit
+		proto.Size(out) > pageBytes {
 		out.Next = true
 		out.Entries = out.Entries[:len(out.Entries)-1]
 	}

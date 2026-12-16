@@ -2,8 +2,10 @@
 
 ## v0.6.0 (2026-12-16)
 
-The relay messages are unchanged. As in v0.5.0, moq-go is `draft-22` at
-05f4241, implementing draft-ietf-moq-transport-22.
+This release adds read-only calls to the `moq` process. The messages that
+replicate advertisements between nodes are unchanged. moq-go is `draft-22`
+at [0d93cfd87041](https://github.com/floatdrop/moq-go/commit/0d93cfd870413aa47271899f0fba76bb113afe13),
+still implementing draft-ietf-moq-transport-22.
 
 Requires [proc v0.6.0](https://github.com/braid-services/proc/releases/tag/v0.6.0).
 Its wire is compatible with v0.5.0, but `proc.Info` now contains a slice.
@@ -18,6 +20,23 @@ go get braid.services/moq@v0.6.0
 - `Watch` refuses a process with a bounded mailbox. Spawn the watcher
   without `proc.WithMailboxLimit` so it cannot silently miss a namespace
   or its withdrawal. `Subscribe` still accepts bounded mailboxes.
+- If an `Authorizer` checks the number or order of setup tokens, allow a
+  second Type 0 token beside `braid.moq.peer` before upgrading diallers.
+  `braid.moq.node:<name>#<incarnation>` discloses the dialler's node ID to
+  the accepting relay. Neither token proves identity. Leave
+  `Config.Relay.ReportedRelay` unset: `Start` sets it.
+
+### Added
+
+- `ListTracks` and `ListNamespaces` page through advertisements known to
+  one relay. `GetTrack` reports its upstream and downstream registrations
+  and local traffic counters, not end-to-end delivery.
+- `ListSessions` includes idle connections. Pass a session ID from that
+  list or a track leg to `GetSession` on the same relay to see its active
+  registrations. An incoming peer's `reported_relay` is self-reported and
+  absent for older peers. These [queries](proto/braid/moq/v1/directory.proto)
+  can associate track names with a connection; grant them separately in
+  the inspector.
 
 ### Fixed
 

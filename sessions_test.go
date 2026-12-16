@@ -44,9 +44,11 @@ func TestReportedRelay(t *testing.T) {
 		check(true, "", peer)
 		check(true, "", peer, other)
 		check(true, "b#west#42", claim, peer)
+		maxName := strings.Repeat("x", (16<<10)-2) + " ~#1"
+		check(true, maxName, peer, name(maxName))
 		check(true, "", peer, claim, name("b#43"))
 		for _, bad := range []string{"", "#42", "b", "b#0", "b#01", "b#-1", "b#18446744073709551616",
-			" b#2", "b #2", "b\n#2", "\xff#1", strings.Repeat("x", 1<<14+1) + "#1"} {
+			" b#2", "b #2", "b\n#2", "a\tb#2", "\xff#1", strings.Repeat("x", 1<<14+1) + "#1"} {
 			check(true, "", peer, name(bad))
 		}
 	})

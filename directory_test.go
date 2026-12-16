@@ -95,6 +95,10 @@ func TestDirectory(t *testing.T) {
 		if d.Synced != 1 || !slices.Equal(d.Missing, []string{"b"}) || len(d.Entries) != 0 {
 			t.Fatalf("after relay exit: %v", d)
 		}
+		exit(t, c.Node("c"), rs["c"].PID())
+		if d := read(&moqv1.ListTracks{}); d.Synced != 0 || !slices.Equal(d.Missing, []string{"b", "c"}) {
+			t.Fatalf("after both relays exit: %v", d)
+		}
 	})
 }
 

@@ -11,6 +11,8 @@
 # select case, but it empties a whole branch, those included. gremlins'
 # equivalent mutants are marked on their line instead: //nomutant:<type>
 # <reason>.
+256061591fc1132d  directory.go finish: one 16 KiB node name and a 4 KiB key (at most 32 fields) fit with framing and a timestamp in 28 KiB, so the last relay is never trimmed.
+5cacd207d8bfbd90  directory.go finish: at most 18 KiB of missing peers and one 28 KiB entry fit with framing and counts in 48 KiB, so the last entry is never trimmed.
 671a6e60cdbf7245  mesh.go stop: Stop has returned, after which Start only logs and returns nil; waiting keeps its goroutine within the process's life.
 ea4db0f9d0fcec6d  mesh.go reply: proc's Reply of a message that is no call returns ErrNotCall and does nothing, and the process spawned for it ends at once.
 72ae1916e2783376  mesh.go reply: a caller on this node is answered from a process of its own as it is from the moq process.
