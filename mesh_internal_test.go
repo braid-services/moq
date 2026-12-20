@@ -171,6 +171,16 @@ func TestPruneDropsIncarnation(t *testing.T) {
 	}
 }
 
+// A moq process keeps no courier that ended.
+func TestEndedCourierLetGo(t *testing.T) {
+	pid := proc.PID{Node: "a", Incarnation: 1, ID: 7}
+	s := &mesh{couriers: map[proc.PID]string{pid: "b"}}
+	s.down(proc.Down{PID: pid})
+	if len(s.couriers) != 0 {
+		t.Fatalf("couriers kept: %v", s.couriers)
+	}
+}
+
 // A part of a Sync whose start went with the peer's advertisements, as a
 // newer incarnation's hello drops them, counts for nothing.
 func TestPartAfterDrop(t *testing.T) {

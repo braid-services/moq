@@ -173,8 +173,8 @@ no advertisement of its relay.
   refuse this relay's advertisements
 - **Builds on:** proc's I22 (a node that stops ends its processes before
   its links)
-- **Guards:** TestExitWithdraws, TestStoreRefuses
-- **Broken on purpose:** `publishAfterWithdraw` (Withdraw neither ends this relay's advertisements nor refuses new ones): TestStoreRefuses, and 1 other. `withdrawUnsent` (a relay that stops leaves its withdrawal to the peers' loss of its process): TestExitWithdraws. `withdrawLate` (a relay that stops sends GOAWAY before its withdrawal): TestExitWithdraws.
+- **Guards:** TestExitWithdraws, TestStoreRefuses, TestWithdrawLeavesNothing
+- **Broken on purpose:** `publishAfterWithdraw` (Withdraw neither ends this relay's advertisements nor refuses new ones): TestStoreRefuses, and 1 other. `withdrawUnsent` (a relay that stops leaves its withdrawal to the peers' loss of its process): TestExitWithdraws. `withdrawLate` (a relay that stops sends GOAWAY before its withdrawal): TestExitWithdraws. `withdrawnKept` (the store keeps what it withdrew, for the next Sync to say): TestWithdrawLeavesNothing.
 
 ## I07 Peers and Membership say which nodes are asked
 
@@ -306,7 +306,7 @@ with the next of them once it ended.
   it is done
 - **Builds on:** moq-go's `session.Publication` and its Broker
 - **Guards:** TestOwnSessionAnew, TestPausedPublication, TestPublicationEndsWithItsProcess, TestPublicationsHoldTheirNamespace, TestPublishDoneCode, TestRequestsFail
-- **Broken on purpose:** `pubOutlivesProcess` (a publication outlives its process): TestPublicationEndsWithItsProcess. `spaceReleasedEarly` (a namespace is unpublished when any publication of it ends): TestPublicationsHoldTheirNamespace. `spaceKept` (a namespace stays published after its last publication ends): TestPublicationEndsWithItsProcess, TestPublicationsHoldTheirNamespace, TestRequestsFail, and 2 others. `failedPublishHolds` (a Publish that fails keeps its namespace published): TestRequestsFail. `brokerUnserved` (a publication's Broker is not served: the relay's REQUEST_UPDATEs go unanswered): TestPausedPublication. `ownOnce` (the node's session that Publish and Subscribe share is not started anew once it ended): TestOwnSessionAnew.
+- **Broken on purpose:** `pubOutlivesProcess` (a publication outlives its process): TestPublicationEndsWithItsProcess. `spaceReleasedEarly` (a namespace is unpublished when any publication of it ends): TestPublicationsHoldTheirNamespace. `spaceKept` (a namespace stays published after its last publication ends): TestPublicationEndsWithItsProcess, TestPublicationsHoldTheirNamespace, TestRequestsFail, and 2 others. `failedPublishHolds` (a Publish that fails keeps its namespace published): TestRequestsFail. `brokerUnserved` (a publication's Broker is not served: the relay's REQUEST_UPDATEs go unanswered): TestPausedPublication. `endedSpaceKept` (a namespace whose last publication ended is taken for published): TestPublicationsHoldTheirNamespace. `ownOnce` (the node's session that Publish and Subscribe share is not started anew once it ended): TestOwnSessionAnew.
 
 ## I14 A subscriber gets each object, then the Down
 
@@ -384,7 +384,7 @@ hearing its own. A watch the relay's stop ends gives a Down with
   session with the watch's process; `watchNamespace` copies the prefix
 - **Builds on:** I05; proc's I01 (per-sender order)
 - **Guards:** TestSpawnFails, TestSubscriptionEndsWithTheRelay, TestWatch, TestWatchCancel, TestWatchOwnsPrefix
-- **Broken on purpose:** `watchPrefixLost` (a watch is told the suffix of a namespace for the namespace): TestWatch, TestWatchCancel, and 1 other. `watchDoneLost` (a watch is told of no namespace's end): TestWatch. `watchEndsQuiet` (a watch the relay's stop ends is taken for one its process ended): TestSubscriptionEndsWithTheRelay, and 1 other. `watchSessionLeaks` (a watch that ends leaves its session open): TestWatchCancel. `watchSpawnLeaks` (a Watch that fails to spawn leaves its session open): TestSpawnFails. `watchesShareSession` (watches share the node's own session): TestSpawnFails, and 3 others.
+- **Broken on purpose:** `watchPrefixLost` (a watch is told the suffix of a namespace for the namespace): TestWatch, TestWatchCancel, and 1 other. `watchDoneLost` (a watch is told of no namespace's end): TestWatch. `watchEndsQuiet` (a watch the relay's stop ends is taken for one its process ended): TestSubscriptionEndsWithTheRelay, and 1 other. `watchSessionLeaks` (a watch that ends leaves its session open): TestWatchCancel. `cancelMonitors` (Cancel leaves the watcher's monitor): TestWatchCancel. `watchSpawnLeaks` (a Watch that fails to spawn leaves its session open): TestSpawnFails. `watchesShareSession` (watches share the node's own session): TestSpawnFails, and 3 others.
 
 ## I17 A request that cannot work is refused before it is sent
 

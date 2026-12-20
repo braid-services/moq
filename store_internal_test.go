@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -120,6 +121,31 @@ func TestStoreReads(t *testing.T) {
 	}
 	if n, m := s.counts(); n != 1 || m != 1 {
 		t.Fatalf("counts: %d tracks, %d namespaces", n, m)
+	}
+}
+
+// An advertisement with no time is of when it was published, and a
+// withdrawal leaves none for a Sync or a directory to say.
+// Guards I06.
+func TestWithdrawLeavesNothing(t *testing.T) {
+	ctx := t.Context()
+	s := newStore("a")
+	cam := trackOf("a", "cam1", "video")
+	cam.PublishedAt = time.Time{}
+	if err := s.PublishTrack(ctx, cam); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PublishNamespace(ctx, discovery.NamespaceInfo{Prefix: wire.Namespace("video"), RelayAddr: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if s.tracks[cam.Key].PublishedAt.IsZero() || s.spaces[namespaceKey(wire.Namespace("video"))].PublishedAt.IsZero() {
+		t.Fatalf("published at no time: %v, %v", s.tracks, s.spaces)
+	}
+	if err := s.Withdraw(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.tracks)+len(s.spaces) != 0 {
+		t.Fatalf("withdrawn, and kept: %v, %v", s.tracks, s.spaces)
 	}
 }
 

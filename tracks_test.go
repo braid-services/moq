@@ -277,6 +277,7 @@ func TestPublicationsHoldTheirNamespace(t *testing.T) {
 		_, two := publisher(t, c.Node("a"), rs["a"], moq.Track{Namespace: ns("video"), Name: "cam2"})
 		synctest.Wait()
 		is(t, "a's relay's sessions, the node's own shared", inspect(t, c.Node("a"), rs["a"])["sessions"], sessions)
+		is(t, "namespaces published", moq.SpacesHeld(rs["a"]), 1)
 		advertised(t, rs["b"], "a /video", "a /video cam1 ", "a /video cam2 ")
 		if err := one.Close(); err != nil {
 			t.Fatal(err)
@@ -287,7 +288,11 @@ func TestPublicationsHoldTheirNamespace(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
+		is(t, "namespaces published, once none is open", moq.SpacesHeld(rs["a"]), 0)
 		advertised(t, rs["b"])
+		publisher(t, c.Node("a"), rs["a"], cam) // anew
+		synctest.Wait()
+		advertised(t, rs["b"], "a /video", "a /video cam1 ")
 	})
 }
 
@@ -498,7 +503,7 @@ func TestWatchCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, rs := cluster(t)
 		sessions := inspect(t, c.Node("b"), rs["b"])["sessions"]
-		first := make(chan string, 1)
+		first, from, cancel := make(chan string, 1), make(chan proc.PID, 1), make(chan struct{})
 		_, got := hear(t, c.Node("b"), func(p *proc.Process[proto.Message]) error {
 			w, err := rs["b"].Watch(t.Context(), p, ns("video"))
 			if err != nil {
@@ -509,14 +514,22 @@ func TestWatchCancel(t *testing.T) {
 				return err
 			}
 			first <- spaceString(m.Body.(*moqv1.Announced).Namespace)
-			p.Monitor(w.From)
+			from <- w.From
+			<-cancel
 			w.Cancel(p)
 			return nil
 		})
 		synctest.Wait()
 		_, pub := publisher(t, c.Node("a"), rs["a"], cam)
 		is(t, "b's watch", <-first, "/video")
-		is(t, "the watch's exit, to another monitor", next(t, got), "down normal")
+		watch := <-from
+		_, other := hear(t, c.Node("b"), func(p *proc.Process[proto.Message]) error {
+			p.Monitor(watch)
+			return nil
+		})
+		synctest.Wait()
+		close(cancel)
+		is(t, "the watch's exit, to another monitor", next(t, other), "down normal")
 		synctest.Wait()
 		if err := pub.Close(); err != nil {
 			t.Fatal(err)
@@ -977,7 +990,8 @@ func TestStopEndsOwnSessions(t *testing.T) {
 	})
 }
 
-// After the relay stopped, Publish, Subscribe and Watch fail.
+// After the relay stopped, Publish, Subscribe and Watch fail, and the Relay
+// holds no peer's advertisements.
 func TestAfterTheRelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, rs := cluster(t)
@@ -1001,6 +1015,7 @@ func TestAfterTheRelay(t *testing.T) {
 				t.Errorf("%s: no error", what)
 			}
 		}
+		is(t, "peers a stopped relay holds", moq.PeersHeld(rs["a"]), 0)
 	})
 }
 

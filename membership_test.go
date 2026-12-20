@@ -45,6 +45,7 @@ func TestMembership(t *testing.T) {
 		mem.emit(selected("b"), false)
 		synctest.Wait()
 		wantPeers(t, a, ra, "c synced")
+		is(t, "couriers, once b and d are gone", len(couriers(a)), 1)
 		advertised(t, ra)
 
 		mem.emit(selected("b"), true)

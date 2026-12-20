@@ -134,3 +134,16 @@ func CloseOwn(r *Relay) {
 	defer r.mu.Unlock()
 	_ = r.o.sess.Close(moqt.SessionNoError, "closed")
 }
+
+// PeersHeld is how many peers r holds, its process ended or not.
+func PeersHeld(r *Relay) (n int) {
+	r.m.locked(func() { n = len(r.m.peers) })
+	return n
+}
+
+// SpacesHeld is how many namespaces r's own session publishes.
+func SpacesHeld(r *Relay) int {
+	r.o.mu.Lock()
+	defer r.o.mu.Unlock()
+	return len(r.o.spaces)
+}
