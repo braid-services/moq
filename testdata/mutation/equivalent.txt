@@ -1,16 +1,16 @@
 # Mutants of the package that scripts/mutate.sh reports as living and that
-# are equivalent: nothing observable changes, or only which of the errors
-# the package's contract allows comes back. One a line, "key  why it is
+# are equivalent: nothing observable changes, or only which of the errors the
+# package's contract allows comes back. One a line, "key  why it is
 # equivalent", the key as the script prints it: the first 16 hex digits of
 # the SHA-1 of the file's name, the lines the mutant changes with two lines
-# around them, and the lines that replace them, with no line numbers. A
-# mutant whose hash an earlier one in the same file has, in line order,
-# gets "-n" appended, n counting from 2. An edit to those lines makes a new
-# key, and the survivor is judged again. The script never removes a defer
-# or go statement, a :=, a send or a return, or a statement directly in a
-# select case, but it empties a whole branch, those included. gremlins'
-# equivalent mutants are marked on their line instead: //nomutant:<type>
-# <reason>.
+# around them, and the lines that replace them, before the script repairs
+# any, with no line numbers. A mutant whose hash an earlier one in the same
+# file has, in line order, gets "-n" appended, n counting from 2. An edit to
+# those lines makes a new key, and the survivor is judged again. The script
+# never removes a defer or go statement, a :=, a send or a return, or a
+# statement directly in a select case, but it empties a whole branch, those
+# included. gremlins' equivalent mutants are marked on their line instead:
+# //nomutant:<type> <reason>.
 256061591fc1132d  directory.go finish: one 16 KiB node name and a 4 KiB key (at most 32 fields) fit with framing and a timestamp in 28 KiB, so the last relay is never trimmed.
 5cacd207d8bfbd90  directory.go finish: at most 18 KiB of missing peers and one 28 KiB entry fit with framing and counts in 48 KiB, so the last entry is never trimmed.
 671a6e60cdbf7245  mesh.go stop: Stop has returned, after which Start only logs and returns nil; waiting keeps its goroutine within the process's life.
@@ -30,3 +30,11 @@ f62099d90a3f6568  mesh.go down: a log line.
 539f37d7e00407f9  mesh.go courier: the Hello call has returned, and its context ends at its timeout anyway.
 64654deea3275439  tracks.go Publish: once the publication ended, the AfterFunc left on the process's context does nothing at its end: a Done of an ended publication returns nil unsent, and unserve was called; stopping it only lets it go sooner.
 c01bfbf80d9fdd7e  tracks.go feed.run: with the alias not retired, a later stream of it goes to take, which cancels it, as the feed is over, as the demux cancels one of a retired alias on arrival; retiring only lets the feed go sooner.
+1c20ac890c0327af  mesh.go handle: a log line.
+d7f5343035bd189e  mesh.go apply: a track the new advertisements lack reads as one at no RelayAddr, which no advertisement has.
+6d17dadb9ad99978  mesh.go apply: a namespace the new advertisements lack reads as one at no RelayAddr, which no advertisement has.
+a5e3efd5c2e939f6  mesh.go publish: a track the old advertisements lack reads as one at no RelayAddr, which is not the same track.
+3faec0afd421cd31  mesh.go publish: a namespace the old advertisements lack reads as one at no RelayAddr, which differs.
+42fe38162abe3145  mesh.go synced: what an older incarnation's Sync said is kept, unread, until the next Sync's first part or the peer's end.
+e3e59c1d71bfd3fe  mesh.go down: the PID of a bridge that ended sends nothing more, and no process is given it again.
+9f6e40f0cb539c74  moq.go reportedRelay: ParseUint gives 0 for what is no number, and for one too large the largest, which is not what the address says.
