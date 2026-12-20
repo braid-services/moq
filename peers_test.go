@@ -644,8 +644,8 @@ func TestSyncOverAnOlderCourier(t *testing.T) {
 		a, cn := c.Node("a"), c.Node("c")
 		nw := newNetwork()
 		early := sender(t, cn)
+		rc := start(t, nw, cn, "c") // first, as it asks for nobody: a would wait to ask it again
 		ra := start(t, nw, a, "a", "c")
-		rc := start(t, nw, cn, "c")
 		pub := connect(t, rc)
 		announce(t, pub, "room", "1")
 		synctest.Wait()

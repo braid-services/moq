@@ -451,9 +451,10 @@ func TestForgottenPeerKeepsConns(t *testing.T) {
 		c := proctest.New(t, "a", "b", "c")
 		nw := newNetwork()
 		mem := &members{up: []proc.Member{selected("b"), selected("c")}}
-		ra := run(t, c.Node("a"), moq.Config{Dial: nw.dial, Membership: mem, Select: takesSelected})
+		// First b and c, which ask for nobody: a would wait to ask them again.
 		rb := start(t, nw, c.Node("b"), "b")
 		start(t, nw, c.Node("c"), "c")
+		ra := run(t, c.Node("a"), moq.Config{Dial: nw.dial, Membership: mem, Select: takesSelected})
 		pub := connect(t, rb)
 		announce(t, pub, "video")
 		cam := publish(t, pub, "cam1", "video")
