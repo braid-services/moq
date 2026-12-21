@@ -16,7 +16,7 @@ splits across nodes with no change to what publishes or subscribes.
 go get braid.services/moq
 ```
 
-Go 1.27.1 or later, as for proc.
+Go 1.27.5 or later.
 
 **Pre-1.0.** Until 1.0 a minor release may change the API and the wire,
 and move to a newer MoQT draft, which changes what clients speak. moq-go's

@@ -1,5 +1,20 @@
 # Changes
 
+## v0.7.0 (2026-12-21)
+
+The API, the messages in `braid.moq.v1` and the MoQT draft are unchanged.
+Nodes on v0.6.0 and v0.7.0 can share a cluster. moq-go is still
+[`draft-22` at 0d93cfd87041](https://github.com/floatdrop/moq-go/commit/0d93cfd870413aa47271899f0fba76bb113afe13),
+implementing draft-ietf-moq-transport-22.
+
+Requires Go 1.27.5 and [proc v0.7.0](https://github.com/braid-services/proc/releases/tag/v0.7.0).
+`Receive` now reports an exit before queued mail. To finish queued work,
+ask the process to stop with a message rather than calling `Exit`.
+
+```sh
+go get braid.services/moq@v0.7.0
+```
+
 ## v0.6.0 (2026-12-16)
 
 This release adds read-only calls to the `moq` process. The messages that
