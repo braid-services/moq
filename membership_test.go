@@ -187,37 +187,33 @@ func TestLateWriteAfterUnlist(t *testing.T) {
 	})
 }
 
-// A late write over a courier whose Sync named a process seen to end changes
-// nothing, though no Sync over that courier was taken: here c's process,
-// which pins a, syncs over its next courier, held past its end, and its
-// withdrawal follows, held longer, once Membership drops c and c runs a
-// process that asks no one.
+// A late Sync naming a process seen to end fences its courier's next
+// write, even if a never took a Sync over that courier.
 // Guards I02.
 func TestLateWriteOverANewerCourier(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, hold := holding(t, "a", "c")
+		c := proctest.New(t, "a", "c")
 		a, cn := c.Node("a"), c.Node("c")
 		nw := newNetwork()
 		mem := &members{up: []proc.Member{selected("a"), selected("c")}}
-		ra := run(t, a, moq.Config{Listener: nw.listen("a"), Endpoint: "a", Dial: nw.dial, Membership: mem, Select: takesSelected})
-		rc := start(t, nw, cn, "c", "a")
-		announce(t, connect(t, rc), "room", "c")
+		rc := start(t, nw, cn, "c")
+		ra := run(t, a, moq.Config{Membership: mem, Select: takesSelected, Dial: nw.dial})
 		synctest.Wait()
 		wantPeers(t, a, ra, "c synced")
 
-		hold("c", &moqv1.Sync{}, 3*time.Second)
-		hold("c", &moqv1.Update{}, 5*time.Second)
-		exit(t, cn, couriers(cn)[0]) // c asks a again at 1s, and syncs over its next courier, held
-		time.Sleep(1500 * time.Millisecond)
-		synctest.Wait()
+		late := sender(t, cn) // newer than the courier whose Sync a took
 		exit(t, cn, rc.PID())
 		wantPeers(t, a, ra, "c absent")
 		mem.emit(proc.Member{Name: "c"}, true) // up, and not selected
 		synctest.Wait()
 		wantPeers(t, a, ra, "")
 		start(t, nw, cn, "c")
-		time.Sleep(10 * time.Second) // the Sync comes at 4s, the withdrawal at 9s
+		time.Sleep(time.Second) // a's wait to ask c again ends
 		synctest.Wait()
+
+		late(ra.PID(), &moqv1.Sync{Process: rc.PID().Proto(), First: true, Endpoint: "c"})
+		wantPeers(t, a, ra, "")
+		late(ra.PID(), &moqv1.Update{PublishedNamespaces: syncRooms("c")})
 		wantPeers(t, a, ra, "")
 	})
 }
